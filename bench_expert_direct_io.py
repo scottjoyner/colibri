@@ -72,9 +72,12 @@ def main():
     args=argparse.ArgumentParser()
     args.add_argument("--requests",type=int,default=128)
     args.add_argument("--iterations",type=int,default=1)
+    args.add_argument("--workers",default="1,4",help="comma-separated direct-I/O reader counts, range 1..16")
     options=args.parse_args()
     if not (8<=options.requests<=256): args.error("requests must be 8..256")
     if not (1<=options.iterations<=16): args.error("iterations must be 1..16")
+    worker_counts=[int(x) for x in options.workers.split(",")]
+    if not worker_counts or len(worker_counts)!=len(set(worker_counts)) or any(n<1 or n>16 for n in worker_counts):args.error("workers must be unique numbers from 1 to 16")
     device=os.popen("findmnt -n -T /srv/joyner-gen5 -o SOURCE").read().strip()
     if device!="/dev/nvme0n1": raise SystemExit("NO-GO: unexpected Gen5 mount")
     provenance=json.loads((ROOT/".source-revision.json").read_text())
@@ -95,8 +98,7 @@ def main():
         for path in {item[0] for item in entries}:
             fds[path]=os.open(path,os.O_RDONLY|os.O_DIRECT)
         count=options.requests*options.iterations
-        selected=random.Random(1253).choices(entries,k=count)
-        selected_4=random.Random(417).choices(entries,k=count)
+        selected={workers:random.Random(1253+workers).choices(entries,k=count) for workers in worker_counts}
         payload=[x[4] for x in entries]
         out={"date_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),
              "source":"verified manifest-listed GLM-5.3-Flash Colibri int4 expert tensors",
@@ -104,7 +106,7 @@ def main():
              "median_tensor_MiB":round(statistics.median(payload)/1048576,3),
              "min_tensor_MiB":round(min(payload)/1048576,3),
              "max_tensor_MiB":round(max(payload)/1048576,3),
-             "tests":[bench(selected,fds,1),bench(selected_4,fds,4)]}
+             "tests":[bench(selected[workers],fds,workers) for workers in worker_counts]}
         print(json.dumps(out,indent=2))
     finally:
         for fd in fds.values():os.close(fd)

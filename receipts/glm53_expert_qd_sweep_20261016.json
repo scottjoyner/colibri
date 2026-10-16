@@ -1,0 +1,66 @@
+{
+  "date_utc": "2026-10-16T23:39:41Z",
+  "source": "verified manifest-listed GLM-5.3-Flash Colibri int4 expert tensors",
+  "source_shards": 7,
+  "sample_candidates": 3938,
+  "median_tensor_MiB": 4.0,
+  "min_tensor_MiB": 4.0,
+  "max_tensor_MiB": 4.0,
+  "tests": [
+    {
+      "workers": 1,
+      "completed": 2048,
+      "read_GB": 8.598,
+      "payload_GB": 8.59,
+      "elapsed_s": 0.984,
+      "direct_GBps": 8.734,
+      "p50_ms": 0.45,
+      "p95_ms": 0.551,
+      "p99_ms": 1.001
+    },
+    {
+      "workers": 2,
+      "completed": 2048,
+      "read_GB": 8.598,
+      "payload_GB": 8.59,
+      "elapsed_s": 0.682,
+      "direct_GBps": 12.609,
+      "p50_ms": 0.64,
+      "p95_ms": 0.748,
+      "p99_ms": 0.856
+    },
+    {
+      "workers": 4,
+      "completed": 2048,
+      "read_GB": 8.598,
+      "payload_GB": 8.59,
+      "elapsed_s": 0.682,
+      "direct_GBps": 12.605,
+      "p50_ms": 1.283,
+      "p95_ms": 1.409,
+      "p99_ms": 1.523
+    },
+    {
+      "workers": 8,
+      "completed": 2048,
+      "read_GB": 8.598,
+      "payload_GB": 8.59,
+      "elapsed_s": 0.685,
+      "direct_GBps": 12.559,
+      "p50_ms": 2.583,
+      "p95_ms": 2.783,
+      "p99_ms": 2.901
+    },
+    {
+      "workers": 16,
+      "completed": 2048,
+      "read_GB": 8.598,
+      "payload_GB": 8.59,
+      "elapsed_s": 0.824,
+      "direct_GBps": 10.439,
+      "p50_ms": 5.934,
+      "p95_ms": 9.29,
+      "p99_ms": 10.201
+    }
+  ]
+}
