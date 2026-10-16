@@ -30,6 +30,7 @@ export PYTHONPATH="$base/.testdeps"
 export TOKENIZERS_PARALLELISM=false
 export HF_HUB_DISABLE_TELEMETRY=1
 export HF_HUB_DISABLE_PROGRESS_BARS=1
+export COLI_STREAMING_CONVERT=1
 export OMP_NUM_THREADS=3
 export OPENBLAS_NUM_THREADS=2
 py=/home/joyner/provider-r9700/.venv/bin/python

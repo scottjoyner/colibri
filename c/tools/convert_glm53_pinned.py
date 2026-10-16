@@ -372,6 +372,11 @@ def guard_space(outdir, min_free, min_free_c):
 
 # ---------------------------------------------------------------- conversione
 def convert_shard(path, out_path, group_size):
+    # Opt in to low-RSS shard output; verified against the original exact tensor
+    # values and tested separately before production resume.
+    if os.environ.get("COLI_STREAMING_CONVERT") == "1":
+        from streaming_safetensors import convert_shard as streamed
+        return streamed(path, out_path, group_size)
     from safetensors import safe_open
     from safetensors.torch import save_file
     import torch
