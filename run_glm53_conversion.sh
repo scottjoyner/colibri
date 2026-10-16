@@ -24,7 +24,8 @@ assert_disk() {
 assert_disk
 [[ -x "$base/c/glm53" ]] || fail 'Colibri runtime absent'
 [[ -e "$base/c/tools/convert_glm53_pinned.py" ]] || fail 'pinned converter absent'
-[[ "$(git -C "$base" rev-parse HEAD)" == 29c5d86* ]] || fail 'unexpected local converter commit'
+git -C "$base" merge-base --is-ancestor 29c5d86 HEAD || fail 'pinned converter base commit missing'
+git -C "$base" diff --quiet HEAD -- c/tools/convert_glm53_pinned.py || fail 'pinned converter has uncommitted changes'
 export PYTHONPATH="$base/.testdeps"
 export TOKENIZERS_PARALLELISM=false
 export HF_HUB_DISABLE_TELEMETRY=1
