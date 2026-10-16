@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "generated_date": "2026-10-16",
+  "node": "joyner",
+  "scope": "evaluation-only; not applied to running services",
+  "profiles": [
+    {
+      "name": "qwen2-3b-f16",
+      "model_file": "toolcall-v5-3b-combined-r2-f16.gguf",
+      "device": "Vulkan1",
+      "gpu_layers": 99,
+      "flash_attention": "on",
+      "batch_size": 512,
+      "microbatch_size": 512,
+      "threads": 3,
+      "confidence": "repeatable local GPU benchmark; live API canary pending",
+      "metric": "combined pp2048+tg256",
+      "baseline": 648.98,
+      "candidate": 682.33,
+      "unit": "tokens/sec"
+    },
+    {
+      "name": "minicpm5-1b-q4",
+      "model_file": "MiniCPM5-1B-Q4_K_M.gguf",
+      "device": "Vulkan1",
+      "gpu_layers": 99,
+      "flash_attention": "on",
+      "batch_size": 512,
+      "microbatch_size": 128,
+      "threads": 3,
+      "confidence": "variable local benchmark; repeated A/B and API canary pending",
+      "metric": "pp2048",
+      "baseline": 14041.49,
+      "candidate": null,
+      "unit": "tokens/sec"
+    }
+  ],
+  "holds": [
+    "Do not restart or reconfigure production GPU inference services automatically",
+    "Do not admit GLM into AssistX until all 62 shards and actual GPU inference are verified",
+    "Preserve token confidentiality and archive-security holds"
+  ]
+}
