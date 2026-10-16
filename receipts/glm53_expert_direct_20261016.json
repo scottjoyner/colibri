@@ -1,0 +1,33 @@
+{
+  "date_utc": "2026-10-16T23:35:01Z",
+  "source": "verified manifest-listed GLM-5.3-Flash Colibri int4 expert tensors",
+  "source_shards": 6,
+  "sample_candidates": 3335,
+  "median_tensor_MiB": 4.0,
+  "min_tensor_MiB": 4.0,
+  "max_tensor_MiB": 4.0,
+  "tests": [
+    {
+      "workers": 1,
+      "completed": 4096,
+      "read_GB": 17.197,
+      "payload_GB": 17.18,
+      "elapsed_s": 1.811,
+      "direct_GBps": 9.496,
+      "p50_ms": 0.437,
+      "p95_ms": 0.464,
+      "p99_ms": 0.48
+    },
+    {
+      "workers": 4,
+      "completed": 4096,
+      "read_GB": 17.197,
+      "payload_GB": 17.18,
+      "elapsed_s": 1.362,
+      "direct_GBps": 12.627,
+      "p50_ms": 1.274,
+      "p95_ms": 1.365,
+      "p99_ms": 2.881
+    }
+  ]
+}
