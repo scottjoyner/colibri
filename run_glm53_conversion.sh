@@ -47,12 +47,14 @@ from safetensors import safe_open
 target=Path(sys.argv[1])
 done=json.loads((target/".converted.json").read_text())
 hashes=json.loads((target/".converted-sha256.json").read_text())
-assert len(done)==1 and set(done)==set(hashes), (len(done),len(hashes))
-path=target/done[0]
+assert len(done)>=1 and set(done)==set(hashes), (len(done),len(hashes))
+first="model-00001-of-00062.safetensors"
+assert first in done, "missing first shard"
+path=target/first
 h=hashlib.sha256()
 with path.open('rb') as f:
     for chunk in iter(lambda:f.read(8<<20),b''): h.update(chunk)
-assert h.hexdigest()==hashes[done[0]]
+assert h.hexdigest()==hashes[first]
 with safe_open(path,framework="pt",device="cpu") as f:
     keys=list(f.keys())
     assert keys and all(f.get_slice(k).get_shape() for k in keys)
