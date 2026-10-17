@@ -17,7 +17,7 @@ static int equal(const Mat *a, const Mat *b, int rows, int cols) {
         && memcmp(a->s,b->s,(size_t)rows*sizeof(float))==0;
 }
 static void release(Mat *mat) {
-    free((void*)mat->q4);free((void*)mat->q8);free((void*)mat->s);
+    glm53_matrix_host_release(mat);
 }
 static int test_case(int rows,int cols,int dtype,int stage) {
     const size_t N=(size_t)rows*cols, esz=st_dtype_esz(dtype);
@@ -72,16 +72,33 @@ static int test_case(int rows,int cols,int dtype,int stage) {
 }
 int main(void) {
     int fail=0;
-    /* More than one bounded row window, gs64 and fallback-int8. */
-    for(int dtype=0;dtype<=2;dtype++){
-        fail+=test_case(96,8192,dtype,0);
-        fail+=test_case(81,65,dtype,0);
-        fail+=test_case(19,128,dtype,0);
+    const char *stored=getenv("GLM53_DENSE_SPILL_DIR");
+    char template[]="/tmp/glm53-dense-unit-XXXXXX";
+    char *temp=mkdtemp(template);
+    if(!temp){perror("mkdtemp");return 1;}
+    for(int spill=0;spill<2;spill++){
+        if(spill)setenv("GLM53_DENSE_SPILL_DIR",temp,1);
+        else unsetenv("GLM53_DENSE_SPILL_DIR");
+        /* More than one bounded row window, gs64 and fallback-int8. */
+        for(int dtype=0;dtype<=2;dtype++){
+            fail+=test_case(96,8192,dtype,0);
+            fail+=test_case(81,65,dtype,0);
+            fail+=test_case(19,128,dtype,0);
+        }
+        fail+=test_case(16,128,0,1); /* header byte count mismatch */
+        fail+=test_case(16,128,0,2); /* wrong dtype */
+        fail+=test_case(16,128,0,3); /* short underlying file */
     }
-    fail+=test_case(16,128,0,1); /* header byte count mismatch */
-    fail+=test_case(16,128,0,2); /* wrong dtype */
-    fail+=test_case(16,128,0,3); /* short underlying file */
+    DIR *d=opendir(temp);
+    if(!d)abort();
+    struct dirent *entry;
+    while((entry=readdir(d)))if(strcmp(entry->d_name,".") && strcmp(entry->d_name,"..")){
+        fprintf(stderr,"FAIL: spill artifact left behind: %s\n",entry->d_name);fail++;
+    }
+    closedir(d);rmdir(temp);
+    if(stored)setenv("GLM53_DENSE_SPILL_DIR",stored,1);
+    else unsetenv("GLM53_DENSE_SPILL_DIR");
     if(fail){fprintf(stderr,"FAIL bounded GLM53 conversion: %d cases\n",fail);return 1;}
-    puts("PASS 12 bounded dense tests: 9 numerical equivalents, 3 hostile/truncated rejections");
+    puts("PASS 24 bounded dense tests: 18 numerical equivalents, 6 hostile/truncated rejections, spill cleanup");
     return 0;
 }

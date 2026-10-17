@@ -63,6 +63,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <sys/mman.h>   /* fork opt-in: reclaimable file-backed dense staging */
 #include <stdint.h>
 #include <stdarg.h>
 
@@ -674,6 +675,10 @@ typedef struct {
      * (g53_dho_reload); vk_gone = 1 while the device holds it alone */
     char *vk_name;
     int vk_kind, vk_gone;
+    /* Fork-only opt-in: mapped quantized matrix+scales in a private, unlinked
+     * file on a disk-backed filesystem. Never use free() on this mapping. */
+    void *spill_map;
+    size_t spill_len;
 } Mat;
 
 typedef struct {
@@ -960,19 +965,55 @@ static Mat glm53_bounded_quant_tensor(const st_tensor *t, int rows, int columns)
     uint8_t *packed = NULL;
     int8_t *levels = NULL;
     float *scales = NULL;
-    if (gs64) {
-        out.fmt = 4; out.gs = 64;
-        packed = malloc((size_t)rows * ((size_t)columns / 2));
-        scales = malloc((size_t)rows * ((size_t)columns / 64) * sizeof(float));
-        if (!packed || !scales) coli_load_fail(COLI_LOAD_FAIL_NOMEM, "bounded GLM53 int4 output allocation");
-        out.q4 = packed;
+    const size_t packed_bytes = gs64 ? elements / 2 : elements;
+    const size_t scales_bytes = gs64
+        ? (size_t)rows * ((size_t)columns / 64) * sizeof(float)
+        : (size_t)rows * sizeof(float);
+    const char *spill_dir = getenv("GLM53_DENSE_SPILL_DIR");
+    if (spill_dir && *spill_dir) {
+        if (*spill_dir != '/' || strlen(spill_dir) > 2048 ||
+            packed_bytes > SIZE_MAX - scales_bytes - 4096) {
+            fprintf(stderr, "GLM53_DENSE_SPILL_DIR: invalid absolute path or size overflow\n");
+            exit(1);
+        }
+        char path[2304];
+        snprintf(path, sizeof(path), "%s/glm53-XXXXXX", spill_dir);
+        int fd = mkstemp(path);    /* 0600, O_CREAT | O_EXCL */
+        if (fd < 0) {
+            perror("GLM53_DENSE_SPILL_DIR mkstemp");
+            exit(1);
+        }
+        const size_t at = (packed_bytes + 4095) & ~(size_t)4095;
+        const size_t size = at + scales_bytes;
+        if (ftruncate(fd, (off_t)size) != 0) {
+            perror("GLM53_DENSE_SPILL_DIR ftruncate");
+            close(fd); unlink(path); exit(1);
+        }
+        void *map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (map == MAP_FAILED) {
+            perror("GLM53_DENSE_SPILL_DIR mmap");
+            close(fd); unlink(path); exit(1);
+        }
+        /* Do not expose incomplete matrices and leave no artifact on crash.
+         * The inode lives until the matrix is unloaded. */
+        if (unlink(path) != 0) {
+            perror("GLM53_DENSE_SPILL_DIR unlink");
+            munmap(map, size); close(fd); exit(1);
+        }
+        close(fd);
+        out.spill_map = map; out.spill_len = size;
+        if (gs64) packed = map;
+        else levels = map;
+        scales = (float *)((char *)map + at);
     } else {
-        out.fmt = 1;
-        levels = malloc(elements);
-        scales = malloc((size_t)rows * sizeof(float));
-        if (!levels || !scales) coli_load_fail(COLI_LOAD_FAIL_NOMEM, "bounded GLM53 int8 output allocation");
-        out.q8 = levels;
+        if (gs64) packed = malloc(packed_bytes);
+        else levels = malloc(packed_bytes);
+        scales = malloc(scales_bytes);
+        if ((!packed && !levels) || !scales)
+            coli_load_fail(COLI_LOAD_FAIL_NOMEM, "bounded GLM53 quant output allocation");
     }
+    if (gs64) { out.fmt = 4; out.gs = 64; out.q4 = packed; }
+    else { out.fmt = 1; out.q8 = levels; }
     out.s = scales;
 
     size_t chunk = (2u << 20) / row_bytes; /* <=2 MiB f32 staging */
@@ -1005,6 +1046,14 @@ static Mat glm53_bounded_quant_tensor(const st_tensor *t, int rows, int columns)
     }
     free(raw);
     free(decoded);
+    if (out.spill_map) {
+        if (msync(out.spill_map, out.spill_len, MS_SYNC) != 0 ||
+            mprotect(out.spill_map, out.spill_len, PROT_READ) != 0 ||
+            madvise(out.spill_map, out.spill_len, MADV_DONTNEED) != 0) {
+            perror("GLM53_DENSE_SPILL_DIR sync/protect/reclaim");
+            exit(1);
+        }
+    }
     posix_fadvise(t->fd, t->off, t->nbytes, POSIX_FADV_DONTNEED);
     return out;
 }
@@ -1101,6 +1150,19 @@ static Mat load_mat(GModel *m, int64_t rows, int64_t columns, const char *fmt, .
     return mat;
 }
 
+/* An mmap result needs exactly one munmap, never four free calls. The
+ * unconditional helper also covers device-loss reloads and full model exit. */
+static void glm53_matrix_host_release(Mat *w) {
+    if (w->spill_map) {
+        munmap(w->spill_map, w->spill_len);
+        w->spill_map = NULL; w->spill_len = 0;
+    } else {
+        free((void *)w->f); free((void *)w->q8);
+        free((void *)w->q4); free((void *)w->s);
+    }
+    w->f = NULL; w->q8 = NULL; w->q4 = NULL; w->s = NULL;
+}
+
 #ifdef COLI_VULKAN
 /* ---- the dense weights on the device only (COLI_VK_DENSE_HOST; docs/vulkan.md) -----
  * With the dense part on the device (the chain, or the per-matrix path), every resident
@@ -1140,6 +1202,7 @@ static void g53_dho_reload(Mat *w) {
             exit(1);
         }
         w->f = n.f; w->q8 = n.q8; w->q4 = n.q4; w->s = n.s;
+        w->spill_map = n.spill_map; w->spill_len = n.spill_len;
         free(n.vk_name);
         __atomic_store_n(&w->vk_gone, 0, __ATOMIC_RELEASE);
         coli_vk_dense_host_reloaded(g53_host_bytes(w));
@@ -2098,11 +2161,11 @@ static void expert_mats(const GModel *m, const Slot *slot, Mat *gate, Mat *up, M
     const int hidden = m->c.hidden, inter = m->c.moe_inter;
     const Mat shape[3] = {
         { 4, NULL, NULL, slot->piece[0], (const float *)slot->piece[1],
-          inter, hidden, 64, NULL, 0, NULL, NULL, 0, 0 },
+          inter, hidden, 64, NULL, 0, NULL, NULL, 0, 0, NULL, 0 },
         { 4, NULL, NULL, slot->piece[2], (const float *)slot->piece[3],
-          inter, hidden, 64, NULL, 0, NULL, NULL, 0, 0 },
+          inter, hidden, 64, NULL, 0, NULL, NULL, 0, 0, NULL, 0 },
         { 4, NULL, NULL, slot->piece[4], (const float *)slot->piece[5],
-          hidden, inter, 64, NULL, 0, NULL, NULL, 0, 0 },
+          hidden, inter, 64, NULL, 0, NULL, NULL, 0, 0, NULL, 0 },
     };
     *gate = shape[0]; *up = shape[1]; *down = shape[2];
 }
@@ -2524,8 +2587,7 @@ static int g53_dho_drop(Mat *w, int keep, int drop, size_t *bytes) {
     if (!coli_vk_tensor_ensure((ColiVkTensor **)&w->vk, p, w->fmt ? w->s : NULL, g53_vk_fmt(w), w->columns, w->rows,
                                w->fmt == 4 ? w->gs : 0)) return 0;
     const size_t b = g53_host_bytes(w);
-    free((void *)w->f); free((void *)w->q8); free((void *)w->q4); free((void *)w->s);
-    w->f = NULL; w->q8 = NULL; w->q4 = NULL; w->s = NULL;
+    glm53_matrix_host_release(w);
     __atomic_store_n(&w->vk_gone, 1, __ATOMIC_RELEASE);
     coli_vk_dense_host_dropped(b);
     *bytes += b;
@@ -3040,8 +3102,7 @@ static void mat_release(Mat *mat) {
 #ifdef COLI_VULKAN
     if (mat->vk) coli_vk_tensor_free((ColiVkTensor *)mat->vk);
 #endif
-    free((void *)mat->f); free((void *)mat->q8);
-    free((void *)mat->q4); free((void *)mat->s);
+    glm53_matrix_host_release(mat);
     memset(mat, 0, sizeof(*mat));
 }
 

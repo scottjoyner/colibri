@@ -19,10 +19,18 @@ The old `load_mat()` holds a full F32 matrix, `st_read_f32_cap()` temporarily ho
 
 **Scope warning:** this reduces **transient** host RAM usage. Persistent CPU-resident weight arrays still accumulate until Vulkan starts. This is NOT a full 14 GiB RAM feasibility fix. It must not be promoted or used as a production admission claim.
 
+## Slice 2: file-backed resident quantized matrices (experimental, separate opt-in)
+
+- With both \`GLM53_BOUNDED_DENSE=1\` and \`GLM53_DENSE_SPILL_DIR=/path/on/local/ssd\`, store each matrix's packed quantized bytes and row/group scales in a private 0600 file-backed \`MAP_SHARED\` mapping. The name is immediately unlinked, the pages are synced and advised reclaimable, and the device may read those pages until GPU upload completes.
+- \`GLM53_DENSE_SPILL_DIR\` must point to an **existing, writable, disk-backed** directory. Do not use /tmp on tmpfs, RAM disk or the authoritative checkpoint location. Suggested Joyner isolation: \`/srv/joyner-gen5/colibri-fork-dense-stage\`. The benchmark runner must verify this mount's UUID before launching.
+- An upload failure leaves the mapping readable by the CPU; successful device-only placement uses exactly one \`munmap\` and clears pointers. Device-loss reload transfers the mapping ownership into the resident matrix, and final model release also calls \`munmap\`. Unlinked files do not persist after process termination.
+- This is a local **experiment**, not a general disk-spill feature ready to ship. Invalid paths, truncated weights and failed writes/sync must fail closed.
+- Existing no-flag behavior is still malloc-backed and unchanged. The optimization is never enabled by default. The expected benefit is lower anonymous RSS during pre-Vulkan initialization; the OS still needs enough free RAM for embedding/vision/KDA state and GPU allocations.
+
 ## Test gates
 
-- Byte-identical matrix results for BF16, FP16 and F32 source rows, gs64-int4 and int8 fallback, including windows crossing a chunk boundary.
-- Negative cases for invalid tensor dtype, wrong declared length, and a truncated file.
+- Byte-identical matrix results for BF16, FP16 and F32 source rows, gs64-int4 and int8 fallback, including windows crossing a chunk boundary; repeat for heap and disk-backed mmap allocations.
+- Negative cases for invalid tensor dtype, wrong declared length, and a truncated file in both modes, plus no orphaned named files after mapped runs.
 - Build default/opt-in. Next: run fixture-level C inference against the exact pretrained reference and the unmodified Joyner binary with `GLM53_BITS=4` and `8`.
 - Run bounded host-memory profiling; then implement **incremental Vulkan layer placement and release** as a separate slice with fail-closed fallback/rollback, numerical oracle and full checkpoint canary.
 
