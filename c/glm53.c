@@ -63,7 +63,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#if !defined(_WIN32)
 #include <sys/mman.h>   /* fork opt-in: reclaimable file-backed dense staging */
+#endif
 #include <stdint.h>
 #include <stdarg.h>
 
@@ -970,6 +972,12 @@ static Mat glm53_bounded_quant_tensor(const st_tensor *t, int rows, int columns)
         ? (size_t)rows * ((size_t)columns / 64) * sizeof(float)
         : (size_t)rows * sizeof(float);
     const char *spill_dir = getenv("GLM53_DENSE_SPILL_DIR");
+#if defined(_WIN32)
+    if (spill_dir && *spill_dir) {
+        fprintf(stderr, "GLM53_DENSE_SPILL_DIR: POSIX mapped staging is unavailable on Windows\\n");
+        exit(1);
+    }
+#else
     if (spill_dir && *spill_dir) {
         if (*spill_dir != '/' || strlen(spill_dir) > 2048 ||
             packed_bytes > SIZE_MAX - scales_bytes - 4096) {
@@ -1005,7 +1013,9 @@ static Mat glm53_bounded_quant_tensor(const st_tensor *t, int rows, int columns)
         if (gs64) packed = map;
         else levels = map;
         scales = (float *)((char *)map + at);
-    } else {
+    } else
+#endif
+    {
         if (gs64) packed = malloc(packed_bytes);
         else levels = malloc(packed_bytes);
         scales = malloc(scales_bytes);
@@ -1046,6 +1056,7 @@ static Mat glm53_bounded_quant_tensor(const st_tensor *t, int rows, int columns)
     }
     free(raw);
     free(decoded);
+#if !defined(_WIN32)
     if (out.spill_map) {
         if (msync(out.spill_map, out.spill_len, MS_SYNC) != 0 ||
             mprotect(out.spill_map, out.spill_len, PROT_READ) != 0 ||
@@ -1054,6 +1065,7 @@ static Mat glm53_bounded_quant_tensor(const st_tensor *t, int rows, int columns)
             exit(1);
         }
     }
+#endif
     posix_fadvise(t->fd, t->off, t->nbytes, POSIX_FADV_DONTNEED);
     return out;
 }
@@ -1153,10 +1165,13 @@ static Mat load_mat(GModel *m, int64_t rows, int64_t columns, const char *fmt, .
 /* An mmap result needs exactly one munmap, never four free calls. The
  * unconditional helper also covers device-loss reloads and full model exit. */
 static void glm53_matrix_host_release(Mat *w) {
+#if !defined(_WIN32)
     if (w->spill_map) {
         munmap(w->spill_map, w->spill_len);
         w->spill_map = NULL; w->spill_len = 0;
-    } else {
+    } else
+#endif
+    {
         free((void *)w->f); free((void *)w->q8);
         free((void *)w->q4); free((void *)w->s);
     }

@@ -45,3 +45,17 @@ The old `load_mat()` holds a full F32 matrix, `st_read_f32_cap()` temporarily ho
 3. Real full-model memory experiment only after a **file-backed or incremental offload** mechanism caps persistent RSS; do not repeat the known OOM.
 4. Require benchmark receipts for peak RSS, VRAM, first-token latency, cached vs uncached expert bytes, short/long-prompt tokens/sec and source SHA256.
 5. Draft PR and explicit opt-in; later operator-approved canary. Production admission HOLD until these tests pass.
+
+## Measured hardware gates — Joyner, October 16 at 23:19–23:26 EDT
+
+**Numerical validation:** fork Vulkan build passed. The 24 isolated tensor cases passed (18 byte-identical int4/int8 conversions across BF16/F16/F32, 6 invalid-truncation rejections, heap and disk-backed modes). Against the unchanged Joyner engine, 3 synthetic fixtures at bits 4 and 8 showed **six identical teacher-forcing, greedy-token and full-logit sequences** in both heap-backed and Gen5 mmap modes. Files under \`benchmarks/joyner-glm53-20261016/\`.
+
+**Real full checkpoint success:** \`GLM53_BOUNDED_DENSE=1\`, \`GLM53_DENSE_SPILL_DIR=/srv/joyner-gen5/colibri-fork-dense-stage\` on the UUID-pinned 9100 PRO, \`COLI_VULKAN=1\`, \`COLI_VK_DEV=1\`, \`COLI_VK_CHAIN=1\`, \`COLI_VK_DENSE_HOST=1\`, \`COLI_VK_TIER_GB=2\`, \`GLM53_EXPERT_GB=0.05\`, \`GLM53_BITS=4\`, and 6 GiB hard RAM cap, swap disabled. The model loaded 45/45 layers on GFX1201 and **generated two token IDs**, \`154822 154822\`, in 3.3 s (**0.604 tok/s**) after a 94.3 s single-token prefill and ~30 s load. The test had significant reclaim throttling under initial MemoryHigh=5 GiB; raising only the *soft* cap to 5800M allowed completion, with no swap or OOM. The most meaningful result is first full-model execution with <6 GiB process RAM, **not production usable decode**.
+
+**Cache miss evidence:** 994 expert cache misses, ~14.1 GB expert bytes read, 1 CPU RAM hit, 13/1008 routed expert assignments on the device and 48 promoted experts (576 MiB uploads), even though all 45 dense chain layers were GPU resident. Device expert tier target 2 GiB; GPU execution is still bottlenecked by cold expert I/O and repeated read patterns. The log's mixed accounting should be investigated rather than naively converted to an expert hit rate.
+
+**Natural prompt NO-GO:** A separate 17-input-token text prompt, \`Hello. Respond with a brief greeting.\`, with \`--greedy 8\` and the same bounded memory configuration exited from \`timeout 230s\` with status **124** before reaching a completed generated response. Peak cgroup memory approximately 6.18 decimal GB (<6 GiB hard), no swap. **Natural-language correctness, sustained inference and quality remain unverified.** Do not report this as a usable conversational endpoint.
+
+**Safety:** Both production ports 18320/18321 stayed HTTP 200. No runtime/model admission, upstream repo, or production server settings were changed. The private staging directory was empty of named files at the end of the successful test. These runs are not acceptance for production promotion.
+
+**Next required validation:** investigate cold expert I/O and tier policy with bounded real-token instrumentation; independently confirm short natural-language outputs, tokenizer stop handling, and low-RAM reload/drop behavior before enlarging context or moving to multiuser benchmarks. A separate more-RAM host such as Strix Halo can distinguish the loader's memory benefit from an I/O bottleneck.
