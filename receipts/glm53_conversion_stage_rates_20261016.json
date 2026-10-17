@@ -1,0 +1,189 @@
+{
+  "timestamp_utc": "2026-10-17T00:10:20Z",
+  "verified_shards": 17,
+  "logged_conversion_records": 17,
+  "fresh_download_and_conversion_shards": 16,
+  "source_model": "zai-org/GLM-5.3-Flash@46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
+  "download_s": {
+    "n": 16,
+    "median": 126.0,
+    "min": 118,
+    "max": 191
+  },
+  "conversion_s": {
+    "n": 16,
+    "median": 47.0,
+    "min": 30,
+    "max": 57
+  },
+  "converted_gb": {
+    "n": 16,
+    "median": 3.18,
+    "min": 3.02,
+    "max": 4.16
+  },
+  "converted_output_gb_per_s": {
+    "n": 16,
+    "median": 0.068,
+    "min": 0.057,
+    "max": 0.139
+  },
+  "phase_elapsed_s": {
+    "n": 16,
+    "median": 172.5,
+    "min": 148,
+    "max": 239
+  },
+  "notes": [
+    "download_s measures complete shard fetch, not network-only HTTP payload receipt",
+    "converted_gb is output size, not source size",
+    "no concurrency inferred, excludes resume-fast reused source shard",
+    "conversion is ongoing; not a full model inference measurement"
+  ],
+  "records": [
+    {
+      "shard": "model-00001-of-00062.safetensors",
+      "download_s": 118,
+      "conversion_s": 30,
+      "output_gb": 4.16,
+      "expert_tensors": 329,
+      "output_gb_per_s": 0.1387,
+      "total_phase_s": 148
+    },
+    {
+      "shard": "model-00002-of-00062.safetensors",
+      "download_s": 126,
+      "conversion_s": 39,
+      "output_gb": 3.79,
+      "expert_tensors": 535,
+      "output_gb_per_s": 0.0972,
+      "total_phase_s": 165
+    },
+    {
+      "shard": "model-00003-of-00062.safetensors",
+      "download_s": 126,
+      "conversion_s": 44,
+      "output_gb": 3.11,
+      "expert_tensors": 615,
+      "output_gb_per_s": 0.0707,
+      "total_phase_s": 170
+    },
+    {
+      "shard": "model-00004-of-00062.safetensors",
+      "download_s": 121,
+      "conversion_s": 43,
+      "output_gb": 3.18,
+      "expert_tensors": 603,
+      "output_gb_per_s": 0.074,
+      "total_phase_s": 164
+    },
+    {
+      "shard": "model-00006-of-00062.safetensors",
+      "download_s": 133,
+      "conversion_s": 46,
+      "output_gb": 3.02,
+      "expert_tensors": 639,
+      "output_gb_per_s": 0.0657,
+      "total_phase_s": 179
+    },
+    {
+      "shard": "model-00007-of-00062.safetensors",
+      "download_s": 127,
+      "conversion_s": 45,
+      "output_gb": 3.18,
+      "expert_tensors": 603,
+      "output_gb_per_s": 0.0707,
+      "total_phase_s": 172
+    },
+    {
+      "shard": "model-00008-of-00062.safetensors",
+      "download_s": 123,
+      "conversion_s": 47,
+      "output_gb": 3.18,
+      "expert_tensors": 603,
+      "output_gb_per_s": 0.0677,
+      "total_phase_s": 170
+    },
+    {
+      "shard": "model-00009-of-00062.safetensors",
+      "download_s": 128,
+      "conversion_s": 47,
+      "output_gb": 3.02,
+      "expert_tensors": 639,
+      "output_gb_per_s": 0.0643,
+      "total_phase_s": 175
+    },
+    {
+      "shard": "model-00010-of-00062.safetensors",
+      "download_s": 130,
+      "conversion_s": 46,
+      "output_gb": 3.17,
+      "expert_tensors": 603,
+      "output_gb_per_s": 0.0689,
+      "total_phase_s": 176
+    },
+    {
+      "shard": "model-00011-of-00062.safetensors",
+      "download_s": 122,
+      "conversion_s": 57,
+      "output_gb": 3.22,
+      "expert_tensors": 618,
+      "output_gb_per_s": 0.0565,
+      "total_phase_s": 179
+    },
+    {
+      "shard": "model-00012-of-00062.safetensors",
+      "download_s": 122,
+      "conversion_s": 51,
+      "output_gb": 3.18,
+      "expert_tensors": 603,
+      "output_gb_per_s": 0.0624,
+      "total_phase_s": 173
+    },
+    {
+      "shard": "model-00013-of-00062.safetensors",
+      "download_s": 127,
+      "conversion_s": 48,
+      "output_gb": 3.02,
+      "expert_tensors": 639,
+      "output_gb_per_s": 0.0629,
+      "total_phase_s": 175
+    },
+    {
+      "shard": "model-00014-of-00062.safetensors",
+      "download_s": 122,
+      "conversion_s": 47,
+      "output_gb": 3.18,
+      "expert_tensors": 603,
+      "output_gb_per_s": 0.0677,
+      "total_phase_s": 169
+    },
+    {
+      "shard": "model-00015-of-00062.safetensors",
+      "download_s": 129,
+      "conversion_s": 52,
+      "output_gb": 3.18,
+      "expert_tensors": 603,
+      "output_gb_per_s": 0.0612,
+      "total_phase_s": 181
+    },
+    {
+      "shard": "model-00016-of-00062.safetensors",
+      "download_s": 191,
+      "conversion_s": 48,
+      "output_gb": 3.02,
+      "expert_tensors": 639,
+      "output_gb_per_s": 0.0629,
+      "total_phase_s": 239
+    },
+    {
+      "shard": "model-00017-of-00062.safetensors",
+      "download_s": 122,
+      "conversion_s": 48,
+      "output_gb": 3.56,
+      "expert_tensors": 567,
+      "output_gb_per_s": 0.0742,
+      "total_phase_s": 170
+    }
+  ]
+}
