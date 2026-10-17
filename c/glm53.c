@@ -912,6 +912,103 @@ static void absorb_kvb(GModel *m, GLayer *l, const char *name) {
 #endif
 }
 
+/* Experimental bounded resident-matrix conversion (fork-only rollout).
+ * The historical loader holds the ENTIRE matrix as f32 plus a raw BF16/F16
+ * copy plus its final quantized form. On Joyner (14 GiB host, 32 GiB discrete
+ * VRAM) that peak can OOM before Vulkan initializes. This path holds only
+ * <=~2 MiB of f32 rows and <=~2 MiB raw rows at once.
+ *
+ * Quantization is row-local, and invokes the SAME functions as the legacy
+ * path; a row split never cuts a group of 64 columns. F32 resident matrices
+ * deliberately stay on the old path (they require full storage).
+ *
+ * The default is OFF until numerical and real-hardware validation pass.
+ * COLI_VK_DENSE_HOST remains independent: releasing persistent host copies
+ * during GPU placement is the next, separately tested slice.
+ */
+static int glm53_bounded_dense_enabled(void) {
+    const char *e = getenv("GLM53_BOUNDED_DENSE");
+    return e && !strcmp(e, "1");
+}
+
+static Mat glm53_bounded_quant_tensor(const st_tensor *t, int rows, int columns) {
+    if (!t || t->fd < 0 || t->off < 0 || rows <= 0 || columns <= 0 ||
+        t->rank != 2 || t->shape[0] != rows || t->shape[1] != columns ||
+        (int64_t)rows > INT64_MAX / columns || t->numel != (int64_t)rows * columns ||
+        (t->dtype != 0 && t->dtype != 1 && t->dtype != 2) ||
+        t->numel < 0 || t->numel > INT64_MAX / st_dtype_esz(t->dtype) ||
+        t->nbytes != t->numel * st_dtype_esz(t->dtype)) {
+        fprintf(stderr, "GLM53_BOUNDED_DENSE: invalid dense tensor geometry or dtype\n");
+        exit(1);
+    }
+    const int bits = glm53_dense_bits();
+    if (bits == 32) {
+        fprintf(stderr, "GLM53_BOUNDED_DENSE: GLM53_BITS=32 is not a bounded quant path\n");
+        exit(1);
+    }
+    const int gs64 = bits == 4 && columns % 64 == 0;
+    const size_t elements = (size_t)rows * (size_t)columns;
+    const size_t row_bytes = (size_t)columns * sizeof(float);
+    if (elements > SIZE_MAX / sizeof(float) || row_bytes > SIZE_MAX / 64 ||
+        t->off > INT64_MAX - t->nbytes) {
+        fprintf(stderr, "GLM53_BOUNDED_DENSE: dense tensor size overflow\n");
+        exit(1);
+    }
+
+    Mat out; memset(&out, 0, sizeof(out));
+    out.rows = rows; out.columns = columns; out.resident = 1;
+    uint8_t *packed = NULL;
+    int8_t *levels = NULL;
+    float *scales = NULL;
+    if (gs64) {
+        out.fmt = 4; out.gs = 64;
+        packed = malloc((size_t)rows * ((size_t)columns / 2));
+        scales = malloc((size_t)rows * ((size_t)columns / 64) * sizeof(float));
+        if (!packed || !scales) coli_load_fail(COLI_LOAD_FAIL_NOMEM, "bounded GLM53 int4 output allocation");
+        out.q4 = packed;
+    } else {
+        out.fmt = 1;
+        levels = malloc(elements);
+        scales = malloc((size_t)rows * sizeof(float));
+        if (!levels || !scales) coli_load_fail(COLI_LOAD_FAIL_NOMEM, "bounded GLM53 int8 output allocation");
+        out.q8 = levels;
+    }
+    out.s = scales;
+
+    size_t chunk = (2u << 20) / row_bytes; /* <=2 MiB f32 staging */
+    if (!chunk) chunk = 1;
+    if (chunk > 64) chunk = 64;
+    if (chunk > (size_t)rows) chunk = (size_t)rows;
+    const size_t chunk_elems = chunk * (size_t)columns;
+    const int esz = st_dtype_esz(t->dtype);
+    float *decoded = malloc(chunk_elems * sizeof(float));
+    void *raw = malloc(chunk_elems * (size_t)esz);
+    if (!decoded || !raw) coli_load_fail(COLI_LOAD_FAIL_NOMEM, "bounded GLM53 staging allocation");
+
+    for (int at = 0; at < rows; at += (int)chunk) {
+        const int n = at + (int)chunk > rows ? rows - at : (int)chunk;
+        const size_t elems = (size_t)n * (size_t)columns;
+        const int64_t offset = t->off + (int64_t)at * columns * esz;
+        st_pread_full(t->fd, raw, elems * (size_t)esz, offset, "bounded GLM53 dense read");
+        if (t->dtype == 2) memcpy(decoded, raw, elems * sizeof(float));
+        else if (t->dtype == 0) bf16_to_f32_bulk((const uint16_t *)raw, decoded, (int64_t)elems);
+        else f16_to_f32_bulk((const uint16_t *)raw, decoded, (int64_t)elems);
+
+        if (gs64) {
+            quantize_i4_grouped(decoded,
+                packed + (size_t)at * ((size_t)columns / 2),
+                scales + (size_t)at * ((size_t)columns / 64), n, columns, 64);
+        } else {
+            quantize_rows(decoded, levels + (size_t)at * columns, scales + at,
+                n, columns, 8);
+        }
+    }
+    free(raw);
+    free(decoded);
+    posix_fadvise(t->fd, t->off, t->nbytes, POSIX_FADV_DONTNEED);
+    return out;
+}
+
 /* rows x columns e' la forma con cui il forward usa la matrice, contata dalla
  * config: mm() scrive w->rows valori per token e ne legge w->columns. Presa
  * dall'header senza confronto, una riga in piu' scriveva oltre il buffer
@@ -988,13 +1085,16 @@ static Mat load_mat(GModel *m, int64_t rows, int64_t columns, const char *fmt, .
                 (long long)rows, (long long)columns);
         exit(1);
     }
-    float *buffer = malloc((size_t)t->numel * sizeof(float));
-    if (!buffer) { fprintf(stderr, "OOM on %s\n", name); exit(1); }
-    st_read_f32_cap(&m->S, name, buffer, t->numel, 1);
-    mat.rows = (int)rows;
-    mat.columns = (int)columns;
-
-    mat = quantize_loaded(buffer, mat.rows, mat.columns);
+    if (glm53_bounded_dense_enabled() && glm53_dense_bits() != 32) {
+        mat = glm53_bounded_quant_tensor(t, (int)rows, (int)columns);
+    } else {
+        float *buffer = malloc((size_t)t->numel * sizeof(float));
+        if (!buffer) { fprintf(stderr, "OOM on %s\n", name); exit(1); }
+        st_read_f32_cap(&m->S, name, buffer, t->numel, 1);
+        mat.rows = (int)rows;
+        mat.columns = (int)columns;
+        mat = quantize_loaded(buffer, mat.rows, mat.columns);
+    }
 #ifdef COLI_VULKAN
     if (!(mat.vk_name = strdup(name))) { fprintf(stderr, "OOM on %s\n", name); exit(1); }
 #endif
