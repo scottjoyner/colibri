@@ -1,9 +1,9 @@
 # Full GLM-5.3 imported-host Vulkan A/B — negative runtime finding
 
-**Date:** October 17, 2026, 02:34–02:38 EDT.  
-**Checkpoint:** `zai-org/GLM-5.3-Flash@46a050bec13002ad29ee795c16e61cf4fa3c4a9c`, all 62 converted shards verified before experiment.  
-**Host:** Joyner AMD Radeon AI PRO R9700 (RADV GFX1201), 14 GiB host RAM.  
-**Code:** unchanged GLM engine from the Colibri low-memory fork (exact same binary between A/B runs).  
+**Date:** October 17, 2026, 02:34–02:38 EDT.
+**Checkpoint:** `zai-org/GLM-5.3-Flash@46a050bec13002ad29ee795c16e61cf4fa3c4a9c`, all 62 converted shards verified before experiment.
+**Host:** Joyner AMD Radeon AI PRO R9700 (RADV GFX1201), 14 GiB host RAM.
+**Code:** unchanged GLM engine from the Colibri low-memory fork (exact same binary between A/B runs).
 **Prompts:** synthetic token IDs `11,21,13`, greedy generation of 8 tokens. No private prompts captured.
 
 ## Why this A/B was necessary
@@ -44,4 +44,4 @@ Source inspection shows `up_import` creates and later releases imported Vulkan b
 4. Compare sequential and alternating real GLM runs **only after host-memory headroom is available**, using actual native logits and token parity and an explicit pressure-based abort criterion. Preserve no-import baseline.
 5. Focus separately on the much larger unresolved bottleneck: 3,299 expert loads and only 6.2% native GPU-served routed-expert selections on the completed baseline. A faster upload path alone cannot solve cache misses.
 
-**Production GO/NO-GO: NO-GO.** No model-service restart, no AssistX routing change, no speculative prefetch, no upstream merge. All experiment logs, launch script and machine-readable summary are archived under `benchmarks/joyner-glm53-20261016/hardware-20261017/full-glm-import-ab/`. 
+**Production GO/NO-GO: NO-GO.** No model-service restart, no AssistX routing change, no speculative prefetch, no upstream merge. All experiment logs, launch script and machine-readable summary are archived under `benchmarks/joyner-glm53-20261016/hardware-20261017/full-glm-import-ab/`.
