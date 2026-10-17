@@ -1,0 +1,77 @@
+{
+  "node": "joyner",
+  "date": "2026-10-16",
+  "model": "Qwen2 3.09B FP16",
+  "engine": "llama.cpp Vulkan1 gfx1201",
+  "temporary_server": "127.0.0.1:18421",
+  "production_services_changed": false,
+  "baseline_flags": {
+    "batch_size": 128,
+    "ubatch_size": 128,
+    "flash_attention": "auto"
+  },
+  "optimized_flags": {
+    "batch_size": 512,
+    "ubatch_size": 512,
+    "flash_attention": "on"
+  },
+  "common_flags": {
+    "context_size": 4096,
+    "parallel": 1,
+    "threads": 3,
+    "gpu_layers": 99,
+    "device": "Vulkan1"
+  },
+  "results": {
+    "short": {
+      "baseline": "qwen2_3b_http_canary_default_20261016.json",
+      "optimized": "qwen2_3b_http_canary_optimized_20261016.json",
+      "requests_each": 5,
+      "prompt_tokens": 51,
+      "response_tokens": 128,
+      "ttft_ms": {
+        "baseline": 16.5,
+        "optimized": 14.2,
+        "reduction_pct": 13.9
+      },
+      "full_request_s": {
+        "baseline": 1.5097,
+        "optimized": 1.4466,
+        "reduction_pct": 4.2
+      },
+      "decode_tps": {
+        "baseline": 85.72,
+        "optimized": 89.61
+      }
+    },
+    "long": {
+      "baseline": "qwen2_3b_http_long_default_20261016.json",
+      "optimized": "qwen2_3b_http_long_optimized_20261016.json",
+      "requests_each": 4,
+      "prompt_tokens": 2984,
+      "response_tokens": 128,
+      "ttft_ms": {
+        "baseline": 900.2,
+        "optimized": 533.5,
+        "reduction_pct": 40.7
+      },
+      "full_request_s": {
+        "baseline": 2.3785,
+        "optimized": 2.0126,
+        "reduction_pct": 15.4
+      },
+      "decode_tps": {
+        "baseline": 86.59,
+        "optimized": 86.56
+      }
+    }
+  },
+  "limitations": [
+    "Localhost canary only; no production API key used or production endpoint benchmarked.",
+    "Both test servers were stopped; production services remained unchanged.",
+    "Timing on a single warmed canary with serial requests; not sustained multi-user p95.",
+    "Short-prompt trial sequence precedes nonce-based unique-long-prompt design.",
+    "Responses were not compared for semantic equivalence; checks cover token count, completion, and HTTP stream.",
+    "Conversion and other workloads may contribute load variance."
+  ]
+}
