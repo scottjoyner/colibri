@@ -17,7 +17,7 @@ Two separately started and stopped llama.cpp HTTP servers served the **same 3.09
 | Flash attention | auto | on |
 | Authentication | None; isolated loopback test only | None; isolated loopback test only |
 
-Model identity: \`toolcall-v5-3b-combined-r2-f16.gguf\`. Tool: \`benchmark_http_api.py\`, local GET \`/health\` and \`/v1/models\`, POST \`/v1/chat/completions\` with \`stream=true\`, \`temperature=0\`, \`max_tokens=128\`, \`stream_options.include_usage=true\`. Each finished stream had 128 chunks and 128 completion tokens by server accounting.
+Model identity: `toolcall-v5-3b-combined-r2-f16.gguf`. Tool: `benchmark_http_api.py`, local GET `/health` and `/v1/models`, POST `/v1/chat/completions` with `stream=true`, `temperature=0`, `max_tokens=128`, `stream_options.include_usage=true`. Each finished stream had 128 chunks and 128 completion tokens by server accounting.
 
 ## Observed latency
 
@@ -30,9 +30,9 @@ The long prompts varied from the first few input tokens to avoid reuse of the en
 
 ## Decision
 
-**Candidate for controlled *future* validation, not deployed:** 3B server on Vulkan1 with flash attention on, \`--batch-size 512 --ubatch-size 512\`.
+**Candidate for controlled *future* validation, not deployed:** 3B server on Vulkan1 with flash attention on, `--batch-size 512 --ubatch-size 512`.
 
-This is stronger evidence than separate \`llama-bench\` microbatch sweeps: the **15.4% reduction in long-prompt request latency** is observed through real HTTP streaming. However, production promotion still requires an authenticated production canary, rollback proof, concurrency/per-user admission checks, and ongoing conversion interference validation.
+This is stronger evidence than separate `llama-bench` microbatch sweeps: the **15.4% reduction in long-prompt request latency** is observed through real HTTP streaming. However, production promotion still requires an authenticated production canary, rollback proof, concurrency/per-user admission checks, and ongoing conversion interference validation.
 
 ## Limitations and safety
 
@@ -46,6 +46,6 @@ This is stronger evidence than separate \`llama-bench\` microbatch sweeps: the *
 
 ## Audit trail
 
-- Comparison receipt: \`receipts/qwen2_3b_http_canary_comparison_20261016.json\`
-- Raw request traces: \`receipts/qwen2_3b_http_canary_default_20261016.json\`, \`receipts/qwen2_3b_http_canary_optimized_20261016.json\`, \`receipts/qwen2_3b_http_long_default_20261016.json\`, and \`receipts/qwen2_3b_http_long_optimized_20261016.json\`.
-- Runner: \`benchmark_http_api.py\`
+- Comparison receipt: `receipts/qwen2_3b_http_canary_comparison_20261016.json`
+- Raw request traces: `receipts/qwen2_3b_http_canary_default_20261016.json`, `receipts/qwen2_3b_http_canary_optimized_20261016.json`, `receipts/qwen2_3b_http_long_default_20261016.json`, and `receipts/qwen2_3b_http_long_optimized_20261016.json`.
+- Runner: `benchmark_http_api.py`
