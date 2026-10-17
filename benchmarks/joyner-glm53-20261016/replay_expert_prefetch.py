@@ -154,7 +154,7 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--train",nargs="+",type=pathlib.Path,required=True)
     ap.add_argument("--eval",nargs="+",type=pathlib.Path,required=True)
-    ap.add_argument("--budget",type=int,choices=[8,16,24,32],default=16)
+    ap.add_argument("--budget",type=int,choices=[1,2,4,8,16,24,32],default=16)
     ap.add_argument("--out",type=pathlib.Path)
     a=ap.parse_args()
     try: result=replay(a.train,a.eval,a.budget)

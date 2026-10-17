@@ -1835,7 +1835,10 @@ static void g53_expert_trace_route(GModel *m, int layer, int row,
     if (!g53_expert_trace_enabled()) return;
     if (g53_trace_rows >= G53_TRACE_MAX_ROWS) return; /* fixed storage bound */
     const Cfg *c = &m->c;
-    LCache *cache = &m->ecache[layer];
+    /* A non-streamed fixture has all experts in Mat arrays and no ecache:
+     * telemetry must not dereference a NULL streaming-only cache table. Its
+     * resident=0 status means unknown *expert-tier* state, not proof of SSD IO. */
+    LCache *cache = m->ecache ? &m->ecache[layer] : NULL;
     /* Known residency for ALL experts, not only the selected eight. Without
      * this the replay misprices prefetch candidates absent from the native route.
      * Bit order: expert e -> byte e/8, bit e%8; fixed bounded stack allocation. */
@@ -1844,7 +1847,7 @@ static void g53_expert_trace_route(GModel *m, int layer, int row,
         exit(1);
     }
     unsigned char host_bits[512] = {0}, gpu_bits[512] = {0};
-    for (int j = 0; j < cache->n; j++) {
+    for (int j = 0; cache && j < cache->n; j++) {
         int e = cache->s[j].eid;
         if (e >= 0 && e < c->n_experts)
             host_bits[e >> 3] |= (unsigned char)(1u << (e & 7));
@@ -1866,7 +1869,7 @@ static void g53_expert_trace_route(GModel *m, int layer, int row,
     fprintf(g53_trace_fp, "{\"v\":2,\"call\":%d,\"row\":%d,\"layer\":%d,\"n_experts\":%d,\"topk\":%d,"
             "\"host_slots\":%d,\"host_capacity\":%d,\"ids\":[",
             g53_trace_step, row, layer, c->n_experts, topk,
-            cache->n, cache->cap);
+            cache ? cache->n : 0, cache ? cache->cap : 0);
     for (int k = 0; k < topk; k++) fprintf(g53_trace_fp, "%s%d", k?",":"", ids[k]);
     fputs("],\"gates\":[", g53_trace_fp);
     for (int k = 0; k < topk; k++) fprintf(g53_trace_fp, "%s%.8g", k?",":"", gates[k]);
@@ -1879,7 +1882,7 @@ static void g53_expert_trace_route(GModel *m, int layer, int row,
         if (vkt_resident(layer, eid)) state = 2;
         else
 #endif
-        for (int j = 0; j < cache->n; j++)
+        for (int j = 0; cache && j < cache->n; j++)
             if (cache->s[j].eid == eid) { state = 1; break; }
         fprintf(g53_trace_fp, "%s%d", k?",":"", state);
     }
