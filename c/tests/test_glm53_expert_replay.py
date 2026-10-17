@@ -58,5 +58,18 @@ class PredictiveReplayTest(unittest.TestCase):
         a.write_text("")
         with self.assertRaisesRegex(ValueError,"empty"):
             mod.read_trace(a)
+    def test_full_cache_inventory_and_malformed_bitmap(self):
+        a=self.write("bitmap.jsonl")
+        rows=[json.loads(line) for line in a.read_text().splitlines()]
+        for e in rows:
+            e["v"]=2
+            e["host_mask"]="00"*36
+            e["gpu_mask"]="00"*36
+        a.write_text("".join(json.dumps(e)+chr(10) for e in rows))
+        self.assertEqual(len(mod.read_trace(a)),18)
+        rows[0]["resident"][0]=2
+        a.write_text("".join(json.dumps(e)+chr(10) for e in rows))
+        with self.assertRaisesRegex(ValueError,"contradicts"):
+            mod.read_trace(a)
 
 if __name__=="__main__":unittest.main()

@@ -32,8 +32,11 @@ int main(void) {
     char buf[4096];
     if(!fgets(buf,sizeof buf,f))return 5;
     fclose(f);
-    if(!strstr(buf,"\"ids\":[7,8,9,10,11,12,13,14]") ||
+    if(!strstr(buf,"\"v\":2") ||
+       !strstr(buf,"\"ids\":[7,8,9,10,11,12,13,14]") ||
        !strstr(buf,"\"resident\":[1,0,0,0,0,0,0,0]") ||
+       !strstr(buf,"\"host_mask\":\"80") ||
+       !strstr(buf,"\"gpu_mask\":\"0000") ||
        !strstr(buf,"\"sketch\"") || strstr(buf,"prompt")){
         fputs("FAIL missing data or prompt leak\n",stderr);return 6;
     }
