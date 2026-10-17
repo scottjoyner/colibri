@@ -1,0 +1,14 @@
+VERIFIED 2026-10-16T22:49:12-04:00 source_bytes=23718411552 sha256=c83373e4c502c6d4929339406ffbb1f442598b153a3ade02b628752e00a282fd
+BENCH_START 2026-10-16T22:49:12-04:00 mode=Vulkan1 fitt8192 n_gpu_layers=99
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = AMD Ryzen 5 7600X 6-Core Processor (RADV RAPHAEL_MENDOCINO) (radv) | uma: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 65536 | int dot: 1 | matrix cores: none
+ggml_vulkan: 1 = AMD Radeon Graphics (RADV GFX1201) (radv) | uma: 0 | fp16: 1 | bf16: 1 | fp4: 0 | warp size: 64 | shared memory: 65536 | int dot: 1 | matrix cores: KHR_coopmat
+| model                          |       size |     params | backend    | ngl | threads | n_batch | n_ubatch |  fa | dev          |       fitt |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | ------: | -------: | --: | ------------ | ---------: | --------------: | -------------------: |
+| qwen35moe 35B.A3B Q6_K         |  22.08 GiB |    35.51 B | Vulkan     |  99 |       3 |     128 |      128 |   1 | Vulkan1      |       8192 |            pp64 |       442.12 ± 10.19 |
+| qwen35moe 35B.A3B Q6_K         |  22.08 GiB |    35.51 B | Vulkan     |  99 |       3 |     128 |      128 |   1 | Vulkan1      |       8192 |            tg32 |        91.56 ± 11.03 |
+
+build: 106a9139a (2501)
+BENCH_DONE 2026-10-16T22:49:46-04:00
+PRODUCTION_GPU_SERVICES_HEALTHY

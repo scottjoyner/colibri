@@ -1,0 +1,11 @@
+{
+  "source": "zai-org/GLM-5.3-Flash",
+  "revision": "46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
+  "shards": 62,
+  "all_sha256_verified": true,
+  "bytes_read": 194727394184,
+  "verification_elapsed_s": 55.07,
+  "aggregate_read_and_hash_GBps": 3.536,
+  "workers": 4,
+  "missing_or_mismatched": []
+}
