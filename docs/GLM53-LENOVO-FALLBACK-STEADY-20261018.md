@@ -71,3 +71,21 @@ Payload-free physical receipts:
 
 Current verdict: LENOVO_CPU_TEST_CANDIDATE, not an admitted production
 fallback. All existing production services and routing were untouched.
+
+## P0 remote-listener exposure discovery (read-only LAN probe)
+
+At ~15:14 EDT on October 18, x1-370 successfully performed an
+unauthenticated GET of http://192.168.1.82:1234/v1/models, receiving
+HTTP 200 and listing lenovo-lfm-cpu. Lenovo's existing llama-server
+service reports --host 0.0.0.0 and ss confirms a wildcard listener.
+This proves network-accessible model *metadata*, not necessarily that a
+POST to the inference route would succeed without auth. We did NOT
+attempt an external POST or modify firewalls, Tailscale ACLs, unit bind
+addresses, or gateways.
+
+This is a production security P0: before any admitted fallback,
+inventory known direct-model callers and independently demonstrate
+that only the approved authenticated and owner-fenced request path can
+generate. Tightening the bind to loopback without a dependency
+inventory might break existing permitted fleet consumers. Do not infer
+access-policy correctness from successful loopback model tests.
