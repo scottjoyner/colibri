@@ -54,3 +54,41 @@ revocation and stale-completion protection, 72h serving/fault-injection
 soak, bounded memory/SSD/GPU usage, and explicit recovery receipts.
 
 **GLM production remains HOLD.**
+
+## Actual x1-370 deployment on 2026-10-18 11:38–11:40 EDT
+
+Linger=yes was already enabled for user scott, so the user-level timer is
+eligible to survive logout and boot. Python source was copied to an
+owner-private immutable versioned location:
+  /home/scott/.local/lib/colibri-glm53-observer-20261018-v1/
+The source SHA256 checks:
+  glm53_availability_probe.py 36d41e645d525e050099f22e6d8a5ed9001fdc39318f14d72ba0ce0a7ccce7ef
+  glm53_outage_observer.py c411f75c9af0f45480ba037be06e8dc874e18266aad24bed43baefd51fe7ee17
+
+The initial systemd service failed before launching Python with
+218/CAPABILITIES because x1's restricted user-manager cannot drop the
+additional ProtectKernelModules/ProtectKernelTunables capabilities. Those
+two optional controls were removed from the final unit (the service
+already runs as an unprivileged user). The remaining NoNewPrivileges,
+ProtectHome=read-only, ProtectSystem=strict, ReadWritePaths restriction,
+CPUQuota=15%, MemoryMax=96MiB, TasksMax=16 and 15s execution timeout
+remain enabled and were verified to execute successfully.
+
+Two manual oneshots captured:
+  sample 1: UNREACHABLE, REMOTE_UNREACHABLE_PENDING_CONFIRMATION
+  sample 2: UNREACHABLE, REMOTE_UNREACHABLE (2 consecutive failures)
+The named systemd timer was then enabled and started; an automatic third
+observation appeared in the private journal, with consecutive_failures=3,
+decision=HOLD, eligible_for_dispatch=false and failover_authorized=false.
+No inference/model service, router, Tailscale config or Joyner process was
+restarted or modified. Existing x1 fleet-node-health, fleet-node-reporter
+and fleet-exec-relay remained active throughout.
+
+Sample monitor operations:
+  systemctl --user status colibri-glm53-availability-observer.timer
+  systemctl --user status colibri-glm53-availability-observer.service
+  cat ~/.local/state/colibri-glm53-observer/state.json
+  tail -3 ~/.local/state/colibri-glm53-observer/observations.jsonl
+
+The timer is a continuity probe, NOT a model-loader watchdog. It does
+not prove true 24/7 serving, and it never performs automatic failover.

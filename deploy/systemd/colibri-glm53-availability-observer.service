@@ -15,8 +15,6 @@ PrivateTmp=yes
 ProtectHome=read-only
 ProtectSystem=strict
 ReadWritePaths=/home/scott/.local/state/colibri-glm53-observer
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 UMask=0077
 Environment=PYTHONDONTWRITEBYTECODE=1
