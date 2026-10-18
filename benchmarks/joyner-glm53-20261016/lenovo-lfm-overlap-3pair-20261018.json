@@ -1,0 +1,77 @@
+{
+  "authentic_principals_verified": false,
+  "binary_sha256": "56195f47a71aa24c1b89f07c14a510c7b1749cc8c519a0174a4116706a2eea50",
+  "eligible_for_dispatch": false,
+  "failed_pairs": 0,
+  "failover_authorized": false,
+  "model": "lenovo-lfm-cpu",
+  "model_equivalent_to_glm53": false,
+  "pairs_completed": 3,
+  "pairs_requested": 3,
+  "per_user_delegation_verified": false,
+  "reason": "bounded_synthetic_overlap_passed_not_user_isolation",
+  "results": [
+    {
+      "keyword_checks_pass": true,
+      "pair": 0,
+      "responses": [
+        {
+          "cross_prompt_keyword_found": false,
+          "expected_keyword_found": true,
+          "generated_tokens": 3,
+          "latency_ms": 1003.69,
+          "role": "A"
+        },
+        {
+          "cross_prompt_keyword_found": false,
+          "expected_keyword_found": true,
+          "generated_tokens": 5,
+          "latency_ms": 1129.48,
+          "role": "B"
+        }
+      ]
+    },
+    {
+      "keyword_checks_pass": true,
+      "pair": 1,
+      "responses": [
+        {
+          "cross_prompt_keyword_found": false,
+          "expected_keyword_found": true,
+          "generated_tokens": 3,
+          "latency_ms": 403.2,
+          "role": "A"
+        },
+        {
+          "cross_prompt_keyword_found": false,
+          "expected_keyword_found": true,
+          "generated_tokens": 5,
+          "latency_ms": 589.76,
+          "role": "B"
+        }
+      ]
+    },
+    {
+      "keyword_checks_pass": true,
+      "pair": 2,
+      "responses": [
+        {
+          "cross_prompt_keyword_found": false,
+          "expected_keyword_found": true,
+          "generated_tokens": 3,
+          "latency_ms": 333.9,
+          "role": "A"
+        },
+        {
+          "cross_prompt_keyword_found": false,
+          "expected_keyword_found": true,
+          "generated_tokens": 5,
+          "latency_ms": 461.66,
+          "role": "B"
+        }
+      ]
+    }
+  ],
+  "schema": 1,
+  "status": "HOLD"
+}

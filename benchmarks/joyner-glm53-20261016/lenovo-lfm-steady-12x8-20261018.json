@@ -1,0 +1,106 @@
+{
+  "binary_sha256": "56195f47a71aa24c1b89f07c14a510c7b1749cc8c519a0174a4116706a2eea50",
+  "client_compatibility_proven": false,
+  "completed_runs": 12,
+  "dispatch_authorized": false,
+  "failures": [],
+  "max_tokens": 8,
+  "model_admitted": false,
+  "observed_completion_tokens": 65,
+  "p50_wall_ms": 564.33,
+  "p95_wall_ms": 866.1,
+  "pid_at_start": 842593,
+  "profile": "lenovo-lfm-cpu",
+  "reason": "short_bounded_trial_completed_not_production_soak",
+  "requested_runs": 12,
+  "results": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "model_matched": true,
+      "tokens": 7,
+      "wall_ms": 768.8
+    },
+    {
+      "finish_reason": "stop",
+      "index": 1,
+      "model_matched": true,
+      "tokens": 2,
+      "wall_ms": 457.18
+    },
+    {
+      "finish_reason": "length",
+      "index": 2,
+      "model_matched": true,
+      "tokens": 8,
+      "wall_ms": 851.9
+    },
+    {
+      "finish_reason": "stop",
+      "index": 3,
+      "model_matched": true,
+      "tokens": 2,
+      "wall_ms": 544.73
+    },
+    {
+      "finish_reason": "length",
+      "index": 4,
+      "model_matched": true,
+      "tokens": 8,
+      "wall_ms": 866.1
+    },
+    {
+      "finish_reason": "stop",
+      "index": 5,
+      "model_matched": true,
+      "tokens": 3,
+      "wall_ms": 575.44
+    },
+    {
+      "finish_reason": "length",
+      "index": 6,
+      "model_matched": true,
+      "tokens": 8,
+      "wall_ms": 836.27
+    },
+    {
+      "finish_reason": "stop",
+      "index": 7,
+      "model_matched": true,
+      "tokens": 8,
+      "wall_ms": 820.22
+    },
+    {
+      "finish_reason": "stop",
+      "index": 8,
+      "model_matched": true,
+      "tokens": 7,
+      "wall_ms": 488.32
+    },
+    {
+      "finish_reason": "stop",
+      "index": 9,
+      "model_matched": true,
+      "tokens": 2,
+      "wall_ms": 168.01
+    },
+    {
+      "finish_reason": "length",
+      "index": 10,
+      "model_matched": true,
+      "tokens": 8,
+      "wall_ms": 553.22
+    },
+    {
+      "finish_reason": "stop",
+      "index": 11,
+      "model_matched": true,
+      "tokens": 2,
+      "wall_ms": 168.9
+    }
+  ],
+  "schema": 1,
+  "status": "HOLD",
+  "tokens_per_wall_second": 9.156,
+  "user_identity_proven": false
+}
