@@ -1,0 +1,24 @@
+{
+  "admission_verified": false,
+  "decision": "HOLD",
+  "eligible_for_dispatch": false,
+  "endpoint_loopback_only": true,
+  "failover_authorized": false,
+  "model_catalog_listed": false,
+  "model_compatible_with_glm53": false,
+  "model_id": "destroyer-ornith",
+  "observed_at_utc": "2026-10-18T17:53:32.616157+00:00",
+  "one_token_generated": false,
+  "operator_requested_generation": false,
+  "owner_bound_execution_verified": false,
+  "profile": "destroyer-ornith",
+  "reason": "insufficient_ram_swap_or_psi_headroom",
+  "resource_witness": {
+    "full_psi_avg10": 0.0,
+    "ram_kib": 3632096,
+    "resource_ok": false,
+    "swap_free_kib": 1476
+  },
+  "schema": 1,
+  "service": "ornith-35b.service"
+}

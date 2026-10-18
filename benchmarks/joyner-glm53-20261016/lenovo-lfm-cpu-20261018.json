@@ -1,0 +1,26 @@
+{
+  "admission_verified": false,
+  "decision": "HOLD",
+  "eligible_for_dispatch": false,
+  "endpoint_loopback_only": true,
+  "failover_authorized": false,
+  "model_catalog_listed": true,
+  "model_compatible_with_glm53": false,
+  "model_id": "lenovo-lfm-cpu",
+  "observed_at_utc": "2026-10-18T17:52:13.486326+00:00",
+  "observed_completion_tokens": 1,
+  "one_token_generated": true,
+  "operator_requested_generation": true,
+  "owner_bound_execution_verified": false,
+  "profile": "lenovo-lfm-cpu",
+  "reason": "generation_observed_but_identity_and_admission_unverified",
+  "resource_witness": {
+    "full_psi_avg10": 0.0,
+    "ram_kib": 8346968,
+    "resource_ok": true,
+    "swap_free_kib": 3914648
+  },
+  "schema": 1,
+  "service": "fleet-cpu.service",
+  "wall_ms": 319.27
+}
