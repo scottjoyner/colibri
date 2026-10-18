@@ -1,0 +1,13 @@
+[Unit]
+Description=Cross-check GLM53 outage from two physical fleet nodes every two minutes
+
+[Timer]
+OnActiveSec=20s
+OnUnitInactiveSec=120s
+AccuracySec=5s
+RandomizedDelaySec=5s
+Unit=colibri-glm53-incident-coordinator.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target
