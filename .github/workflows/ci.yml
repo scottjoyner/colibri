@@ -23,6 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install CUDA toolkit (compiler only)
+        id: cuda-install
+        # ubuntu-latest rolls forward to newer Ubuntu releases (e.g. 26.04)
+        # where the pinned CUDA 12.6.2 packages are not published. A missing
+        # package must degrade to a skip, not a red build: the detection step
+        # below decides whether the real check can run on this runner.
+        continue-on-error: true
         uses: Jimver/cuda-toolkit@v0.2.19
         with:
           # v0.2.19's version table stops at 12.6.2 — 12.6.3 fails the install
@@ -30,7 +36,28 @@ jobs:
           cuda: '12.6.2'
           method: network
           sub-packages: '["nvcc"]'
+      - name: Detect CUDA toolchain
+        id: cuda
+        env:
+          CUDA_INSTALL_OUTCOME: ${{ steps.cuda-install.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v nvcc >/dev/null 2>&1 && nvcc --version >/dev/null 2>&1; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "CUDA toolchain available: $(nvcc --version | tail -n 1)"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            reason="CUDA 12.6.2 (cuda-nvcc-12-6) is unavailable on this runner (install outcome: ${CUDA_INSTALL_OUTCOME})"
+            echo "::notice title=CUDA syntax check skipped::${reason}; nvcc was not found, so the compile check is skipped here. It still runs on runners where CUDA is available. See the install step log for details."
+            {
+              echo "### CUDA syntax check skipped"
+              echo
+              echo "${reason}. nvcc was not found, so the compile check was skipped; it still runs wherever CUDA is available."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Compile backend_cuda.cu (syntax only, no GPU)
+        if: steps.cuda.outputs.available == 'true'
         run: |
           cd c
           # NOT `nvcc ... | head -40`: a pipeline exits with the status of its

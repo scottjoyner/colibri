@@ -1,3 +1,10 @@
+/* st.h uses mmap/mlock/posix_fadvise; glibc exposes them only when
+ * _GNU_SOURCE is defined before the first system header (this TU includes
+ * math.h/stdint.h/stdio.h before st.h). */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
+
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>

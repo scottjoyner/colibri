@@ -1101,12 +1101,24 @@ static float g_route_p=0;    /* ROUTE_P: if >0, choose M from cumulative router 
 static float g_route_alpha=1.f; /* ROUTE_ALPHA: scale gate mass of CACHE_ROUTE substitutes before renorm (1=off) */
 static int g_route_agree=0;  /* ROUTE_AGREE=1: footer overlap% + mean KL vs true top-K */
 static int expert_is_resident(Model *m, int layer, int eid); /* pin∪LRU; defined near pilot */
+static int64_t expert_bytes_probe(Model *m, int ebits);    /* per-expert weight+scale bytes */
+static int fc_read(shards *S, int fd, void *buf, int64_t n, int64_t off, const char *tag); /* RAM-mmap or pread fallback */
+static int pread_full(int fd, void *buf, int64_t n, int64_t off, const char *tag); /* positional full pread */
 static int g_spec=1;     /* metodo C: SPEC=0 disabilita il prefetch speculativo cross-layer */
 static int g_draft=0;    /* metodo E: DRAFT=n token auto-speculati per forward via n-gram lookup
-                          * (0=off). LOSSLESS: verifica = output identico al greedy. Default OFF:
-                          * misurato sul run reale (2026-07-03) acceptance ~5% -> ogni draft
-                          * rifiutato paga comunque i suoi expert dal disco = ~3x piu' lento.
-                          * Opt-in (DRAFT=4) per testi ripetitivi dove l'acceptance e' alta. */
+                           * (0=off). LOSSLESS: verifica = output identico al greedy. Default OFF:
+                           * misurato sul run reale (2026-07-03) acceptance ~5% -> ogni draft
+                           * rifiutato paga comunque i suoi expert dal disco = ~3x piu' lento.
+                           * Opt-in (DRAFT=4) per testi ripetitivi dove l'acceptance e' alta. */
+/* MTP auto-kill (#exp): when expert-disk wait dominates the decode wall-time, MTP's
+ * extra draft forwards (each loading a full topk of experts for rejected positions)
+ * are pure loss. Once we observe the wait fraction cross the threshold over a stable
+ * window, we permanently disable MTP drafting for the rest of the run. Gated by
+ * MTP_AUTO=0 to opt out; the explicit MTP=0 env still wins at startup. */
+static int g_mtp_auto=1;
+static int g_mtp_kill=0;            /* latched once wait-bound; forces has_mtp off in spec_decode */
+static double g_mtp_wtot=0;         /* cumulative decode expert-wait (s) */
+static double g_mtp_ttot=0;         /* cumulative decode wall-time (s) since last re-arm */
 /* metodo F (#48): GRAMMAR=<file.gbnf> -> terza sorgente di draft, la grammatica stessa.
  * Nei workload a output vincolato (JSON/NDJSON, function calling) i byte FORZATI dalla
  * grammatica (chiavi, punteggiatura, valori enum) sono draft gratuiti ad acceptance ~1:
@@ -1550,6 +1562,13 @@ static void model_init(Model *m, const char *snap, int cap, int ebits, int dbits
         rb+=qt_bytes(&l->q_a)+qt_bytes(&l->q_b)+qt_bytes(&l->kv_a)+qt_bytes(&l->kv_b)+qt_bytes(&l->o);
         if(!l->sparse) rb+=qt_bytes(&l->gate_proj)+qt_bytes(&l->up_proj)+qt_bytes(&l->down_proj);
         else rb+=qt_bytes(&l->sh_gate)+qt_bytes(&l->sh_up)+qt_bytes(&l->sh_down);
+#ifdef COLI_CUDA
+        /* Vulkan attention offload (COLI_CUDA_ATTN) uploads kv_b/o lazily via
+         * qt_cuda_upload() at dispatch time; we deliberately do NOT set
+         * cuda_eligible here, so the CPU host mmap stays wired (fast CPU path)
+         * and the weights are only copied to VRAM when a GPU dispatch actually
+         * runs (S>=COLI_CUDA_ATTN_MIN_S). */
+#endif
     }
     if(m->has_mtp){ Layer *l=&m->mtpL;
         rb+=qt_bytes(&l->q_a)+qt_bytes(&l->q_b)+qt_bytes(&l->kv_a)+qt_bytes(&l->kv_b)+qt_bytes(&l->o);
@@ -1558,6 +1577,21 @@ static void model_init(Model *m, const char *snap, int cap, int ebits, int dbits
     if(m->has_dsa) for(int i=0;i<c->n_layers;i++) if(c->idx_type[i])
         rb+=qt_bytes(&m->ix_wq[i])+qt_bytes(&m->ix_wk[i])+qt_bytes(&m->ix_wp[i]);
     m->resident_bytes=rb;
+    /* Pre-allocate the shared ws[] dispatch slabs ONCE at model load. Every
+     * expert has identical weight/scale byte counts (same dims), so this size
+     * never changes across loads: allocating here removes the first-dispatch
+     * posix_memalign path and guarantees the slabs persist for the whole run
+     * (the LRU swap only moves the pointers, never frees them). */
+    {
+        int64_t eb=expert_bytes_probe(m,ebits); int64_t fb=(eb/3)/4 + 8192;  /* scales ~1/4 of weights */
+        int64_t need=((size_t)eb+8192+16383)&~(size_t)16383;
+        for(int q=0;q<64;q++){
+            if(posix_memalign((void**)&m->ws[q].slab,16384,need)){ fprintf(stderr,"OOM ws slab\n"); exit(1); }
+            m->ws[q].slab_cap=need;
+            if(posix_memalign((void**)&m->ws[q].fslab,16384,(size_t)fb*sizeof(float))){ fprintf(stderr,"OOM ws fslab\n"); exit(1); }
+            m->ws[q].fslab_cap=(int64_t)fb;
+        }
+    }
 }
 
 /* embed: dequantizza la riga del token (scala per-riga) in x[hidden] */
@@ -1625,6 +1659,13 @@ static void *map_of_fd(int fd){
  * stampava "Success" quando pread ritorna un conteggio corto invece di -1
  * (errno resta 0 dalla syscall precedente) -> messaggio fuorviante nel path
  * score/bench (#236). Ritorna 0 = ok, -1 = errore reale o EOF. */
+/* COLI_FILECACHE read: if the shard is mmap'd+pinned in RAM (see st_init),
+ * copy straight from the locked mapping (zero disk, zero page faults). Otherwise
+ * fall back to the buffered positional pread. `fd` here is the shards fd-index. */
+static int fc_read(shards *S, int fd, void *buf, int64_t n, int64_t off, const char *tag){
+    if(S->map[fd]){ memcpy(buf, (char*)S->map[fd]+off, (size_t)n); return 0; }
+    return pread_full(fd, buf, n, off, tag);
+}
 static int pread_full(int fd, void *buf, int64_t n, int64_t off, const char *tag){
     char *p=buf; int64_t got=0;
     while(got<n){
@@ -1639,6 +1680,8 @@ static int pread_full(int fd, void *buf, int64_t n, int64_t off, const char *tag
     return 0;
 }
 static int expert_load(Model *m, int layer, int eid, ESlot *s, int fatal){
+    double _el_t0=0,_el_io=0;
+    if(getenv("EXPLOAD_TIMING")){ _el_t0=now_s(); }
 #ifdef COLI_CUDA
     /* A live REPIN may reuse a GPU-enabled pinned slot for a different expert.
      * Keep its tier assignment, but invalidate the old device weights. */
@@ -1764,6 +1807,7 @@ static int expert_load(Model *m, int layer, int eid, ESlot *s, int fatal){
 #endif
     }
     int ord[3]={0,1,2};                          /* ordina per offset nel file */
+    if(getenv("EXPLOAD_TIMING")) _el_io -= now_s();
     for(int a=0;a<3;a++) for(int bb=a+1;bb<3;bb++) if(tw[ord[bb]]->off<tw[ord[a]]->off){ int t=ord[a]; ord[a]=ord[bb]; ord[bb]=t; }
     int contig = tw[ord[0]]->fd==tw[ord[1]]->fd && tw[ord[1]]->fd==tw[ord[2]]->fd
               && tw[ord[0]]->off+tw[ord[0]]->nbytes==tw[ord[1]]->off
@@ -1782,19 +1826,19 @@ static int expert_load(Model *m, int layer, int eid, ESlot *s, int fatal){
             }
         }
         if(!done){                               /* fallback bufferizzato */
-            if(pread_full(tw[ord[0]]->fd, s->slab, wtot, off0, "pread expert")){ if(fatal) exit(1); return -1; }
+            if(fc_read(&m->S, tw[ord[0]]->fd, s->slab, wtot, off0, "pread expert")){ if(fatal) exit(1); return -1; }
             pos[ord[0]]=0; pos[ord[1]]=tw[ord[0]]->nbytes; pos[ord[2]]=tw[ord[0]]->nbytes+tw[ord[1]]->nbytes; done=1;
         }
     }
     if(!done){                                   /* non contigui: 3 pread bufferizzate */
         int64_t o=0;
         for(int a=0;a<3;a++){ int k=ord[a];
-            if(pread_full(tw[k]->fd, s->slab+o, tw[k]->nbytes, tw[k]->off, "pread expert")){ if(fatal) exit(1); return -1; }
+            if(fc_read(&m->S, tw[k]->fd, s->slab+o, tw[k]->nbytes, tw[k]->off, "pread expert")){ if(fatal) exit(1); return -1; }
             pos[k]=o; o+=tw[k]->nbytes; }
     }
     float *fp[3]; int64_t fo=0;                  /* scale (piccole) */
     for(int k=0;k<3;k++){
-        if(pread_full(tq[k]->fd, (char*)(s->fslab+fo), tq[k]->nbytes, tq[k]->off, "pread qs")){ if(fatal) exit(1); return -1; }
+        if(fc_read(&m->S, tq[k]->fd, (char*)(s->fslab+fo), tq[k]->nbytes, tq[k]->off, "pread qs")){ if(fatal) exit(1); return -1; }
         fp[k]=s->fslab+fo; fo+=tq[k]->nbytes/4; }
     if(g_drop){                                  /* scarta subito le pagine: evita che la page
                                                   * cache in pressione strangoli il throughput */
@@ -1810,6 +1854,22 @@ static int expert_load(Model *m, int layer, int eid, ESlot *s, int fatal){
         if(gs>0) fmt=4;
         qt[k]->fmt=fmt; qt[k]->O=OO[k]; qt[k]->I=II[k]; qt[k]->gs=gs; qt[k]->qf=NULL;
         qt[k]->q8=(int8_t*)(s->slab+pos[k]); qt[k]->q4=s->slab+pos[k]; qt[k]->s=fp[k];
+    }
+    if(getenv("EXPLOAD_TIMING")){
+        _el_io += now_s();
+        static long _el_n=0; static double _el_sum=0,_el_io_sum=0,_el_max=0;
+        static long _b[6]={0,0,0,0,0,0};
+        double tot=_el_t0>0?now_s()-_el_t0:0, io=_el_io>0?_el_io:0;
+        _el_n++; _el_sum += tot; _el_io_sum += io;
+        if(tot>_el_max) _el_max=tot;
+        long us=(long)(tot*1e6); if(us<1000)_b[0]++;else if(us<5000)_b[1]++;else if(us<20000)_b[2]++;else if(us<100000)_b[3]++;else if(us<300000)_b[4]++;else _b[5]++;
+        if(_el_n==4000){
+            fprintf(stderr,"[EXPLOAD] %ld calls: avg total %.1f us, avg I/O %.1f us (I/O frac %.0f%%), max %.1f us, wtot~%.1f MB\n",
+                    _el_n, _el_sum/_el_n*1e6, _el_io_sum/_el_n*1e6, 100.0*_el_io_sum/_el_sum,
+                    _el_max*1e6, (double)wtot/1048576.0);
+            fprintf(stderr,"[EXPLOAD] histogram (total us): <1k:%ld 1-5k:%ld 5-20k:%ld 20-100k:%ld 100-300k:%ld >300k:%ld\n",
+                    _b[0],_b[1],_b[2],_b[3],_b[4],_b[5]);
+        }
     }
     s->eid=eid; return 0;
 }
@@ -2498,6 +2558,8 @@ static void attention_rows(Model *m, Layer *l, int layer, float *x, int S, int p
                 atoi(getenv("COLI_CUDA_ATTN"))&&c->kv_lora<=512;
 #endif
     int absorb = kvs || g_absorb==1 || (g_absorb<0 && S<=4) || cuda_absorb;
+    int attn_min_s = getenv("COLI_CUDA_ATTN_MIN_S") ? atoi(getenv("COLI_CUDA_ATTN_MIN_S")) : 32;
+    if(cuda_absorb && S < attn_min_s) cuda_absorb = 0;   /* GPU only helps at large S */
     if(absorb && c->kv_lora<=512){
         m->t_aproj+=now_s()-ta0; double tac=now_s();
         int kvl=c->kv_lora, r0v=c->qk_nope;      /* offset righe V dentro il blocco di testa */
@@ -2534,14 +2596,14 @@ static void attention_rows(Model *m, Layer *l, int layer, float *x, int S, int p
                 cs+(int64_t)l->shard_h0[d]*S*vh+(int64_t)s*l->shard_hn[d]*vh,
                 (size_t)l->shard_hn[d]*vh*sizeof(float));
             free(qs);free(cs);cuda_core=ok;
-        } else if(cuda_absorb&&l->kv_b.cuda_eligible&&l->o.cuda_eligible&&
+        } else if(cuda_absorb&&S>4&&
            qt_cuda_upload(&l->kv_b)&&qt_cuda_upload(&l->o)){
             int st0=m->kv_start[layer],nt=pos_base+S-st0;
             cuda_core=cuda_projected=coli_cuda_attention_project_batch(l->kv_b.cuda,l->o.cuda,out,Q,
                 coli_kv_row(m->Lc[layer],st0,kvl),coli_kv_row(m->Rc[layer],st0,c->qk_rope),
                 S,H,c->qk_nope,c->qk_rope,vh,kvl,nt,c->attn_scale);
         } else if(S<=4&&g_cuda_enabled&&getenv("COLI_CUDA_ATTN")&&atoi(getenv("COLI_CUDA_ATTN"))&&
-           l->kv_b.cuda_eligible&&qt_cuda_upload(&l->kv_b)){
+           qt_cuda_upload(&l->kv_b)){
             cuda_core=1;
             for(int s=0;s<S&&cuda_core;s++){
                 KVState *ks=kvs?kvs[s]:m->kv;int pos=positions?positions[s]:pos_base+s;
@@ -2553,7 +2615,7 @@ static void attention_rows(Model *m, Layer *l, int layer, float *x, int S, int p
                         Q+(int64_t)s*H*qh,m->kv_dev_L[layer]+(size_t)st0*kvl,
                         m->kv_dev_R[layer]+(size_t)st0*c->qk_rope,H,c->qk_nope,c->qk_rope,
                         vh,kvl,nt,c->attn_scale);
-                if(!cuda_core)
+                if(!cuda_core && S>=attn_min_s)
                     cuda_core=coli_cuda_attention_absorb(l->kv_b.cuda,ctx+(int64_t)s*H*vh,
                         Q+(int64_t)s*H*qh,coli_kv_row(ks->Lc[layer],st0,kvl),
                         coli_kv_row(ks->Rc[layer],st0,c->qk_rope),H,c->qk_nope,c->qk_rope,
@@ -2590,6 +2652,38 @@ static void attention_rows(Model *m, Layer *l, int layer, float *x, int S, int p
                 float a=sc[jj]; for(int i=0;i<kvl;i++) clat[i]+=a*Lt[i]; }
             qt_matvec_rows(&l->kv_b, rbase+r0v, vh, clat, ctx+((int64_t)s*H+h)*vh);
         }
+        }
+        if(getenv("COLI_ATTN_CMP")){
+            /* numerical comparison: path-2 (kvb reconstruction) vs path-1 (absorb) */
+            int kvb_dim=H*(c->qk_nope+vh);
+            float*kvb=falloc((size_t)Tk*kvb_dim);
+            int stL=m->kv_start[layer];
+            matmul_qt(kvb+(int64_t)stL*kvb_dim, m->Lc[layer]+(int64_t)stL*c->kv_lora, &l->kv_b, Tk-stL);
+            float*p2c=falloc((size_t)S*H*vh);
+            #pragma omp parallel for collapse(2) schedule(static)
+            for(int s=0;s<S;s++) for(int h=0;h<H;h++){
+                int pos=pos_base+s; const float*qp=Q+(int64_t)s*H*qh+(int64_t)h*qh; const float*qr=qp+c->qk_nope;
+                int rbase=h*(c->qk_nope+vh); int st0=m->kv_start[layer]; int nt=pos+1-st0;
+                float*sc=falloc(nt);
+                for(int jj=0;jj<nt;jj++){ int t=st0+jj; const float*kn=kvb+(int64_t)t*kvb_dim+rbase; const float*kr=m->Rc[layer]+(int64_t)t*c->qk_rope;
+                    float a=0; for(int d=0;d<c->qk_nope;d++)a+=qp[d]*kn[d]; for(int d=0;d<c->qk_rope;d++)a+=qr[d]*kr[d]; sc[jj]=a*c->attn_scale; }
+                softmax(sc,nt);
+                float*cx=p2c+((int64_t)s*H+h)*vh; for(int d=0;d<vh;d++)cx[d]=0;
+                for(int jj=0;jj<nt;jj++){ int t=st0+jj; const float*vv=kvb+(int64_t)t*kvb_dim+rbase+c->qk_nope; float a=sc[jj]; for(int d=0;d<vh;d++)cx[d]+=a*vv[d]; }
+                free(sc);
+            }
+            if(cuda_projected){
+                /* GPU wrote final o_proj to out; compute CPU reference out and diff */
+                float*refout=falloc((size_t)S*D);
+                matmul_qt(refout, p2c, &l->o, S);
+                float md=0; for(int i=0;i<S*D;i++){float d=fabsf(refout[i]-out[i]); if(d>md)md=d;}
+                fprintf(stderr,"[ATTN-CMP] layer%d GPU-out vs CPU-ref maxdiff=%.6f\n",layer,md);
+                free(refout);
+            } else {
+                float md=0; for(int i=0;i<S*H*vh;i++){float d=fabsf(p2c[i]-ctx[i]); if(d>md)md=d;}
+                fprintf(stderr,"[ATTN-CMP] layer0 path1-vs-path2 ctx_maxdiff=%.6f\n",md);
+            }
+            free(kvb); free(p2c);
         }
         m->t_acore+=now_s()-tac; double tao=now_s();
         if(!cuda_projected){matmul_qt(out, ctx, &l->o, S);} m->t_aout+=now_s()-tao;
@@ -3843,6 +3937,13 @@ static float *step(Model *m, const int *ids, int S, int pos_base){
     double th0=now_s();
     float *logit=falloc(c->vocab); matmul_qt(logit,last,&m->lm_head,1);
     m->t_head += now_s()-th0;
+    if(getenv("DBG_STEP")){
+        int top[5]={0,0,0,0,0}; float tv[5]={-1e30,-1e30,-1e30,-1e30,-1e30};
+        for(int i=0;i<c->vocab;i++){ for(int k=0;k<5;k++) if(logit[i]>tv[k]){ for(int j=4;j>k;j--){top[j]=top[j-1];tv[j]=tv[j-1];} top[k]=i; tv[k]=logit[i]; break; } }
+        fprintf(stderr,"[DBG-STEP] S=%d top5:",S);
+        for(int k=0;k<5;k++) fprintf(stderr," %d=%.3f",top[k],tv[k]);
+        fprintf(stderr,"\n");
+    }
     free(x); free(last); return logit;
 }
 
@@ -4165,7 +4266,26 @@ static int spec_decode(Model *m, int *all, int kv, int n_new, int eos, float *lo
      * permanent latch — a transient collapse no longer kills MTP for the whole session. */
     enum { GUARD_PAUSE_TOKENS = 256 };
     uint64_t gd_prop0=m->mtp_prop, gd_acc0=m->mtp_acc; int gd_pause=0;
+    /* MTP auto-kill (#exp): sample per-forward expert-wait vs wall-time. When the
+     * wait dominates decode, MTP's extra draft forwards are pure disk loss, so we
+     * latch has_mtp=0 for the rest of the run. */
+    double ew0 = m->t_ewait;
+    double tw0 = now_s();
     while(emitted<n_new && !done && !g_intr){   /* g_intr: stessa uscita del tetto n_new */
+        if(g_mtp_auto && !g_mtp_kill && m->has_mtp){
+            double de = m->t_ewait - ew0; ew0 = m->t_ewait;
+            double dt = now_s() - tw0;  tw0 = now_s();
+            g_mtp_wtot += de; g_mtp_ttot += dt;
+            if(g_mtp_ttot > 3.0){                      /* re-arm window of ~3s decode */
+                if(g_mtp_ttot > 0 && g_mtp_wtot/g_mtp_ttot > 0.5){
+                    g_mtp_kill=1; m->has_mtp=0;
+                    fprintf(stderr,"[MTP_AUTO] expert-disk wait %.0f%% of decode (%.2fs/%.2fs): "
+                            "disabling MTP drafting for the rest of the run (MTP_AUTO=0 to keep)\n",
+                            100.0*g_mtp_wtot/g_mtp_ttot, g_mtp_wtot, g_mtp_ttot);
+                }
+                g_mtp_wtot=0; g_mtp_ttot=0;
+            }
+        }
         int next=pick_tok(logit,V,carry_ban); carry_ban=-1; free(logit); logit=NULL;
         if((eos>=0 && next==eos) || is_stop(next)) break;
         emit(next,ud); all[kv]=next; emitted++; m->n_emit++;
@@ -4325,6 +4445,15 @@ static void run_score(Model *m, const char *snap, const char *path){
         }
         for(int s=0;s<T;s++) embed_row(m, ids[s], x+(int64_t)s*D);
         layers_forward(m,x,T,0);
+        if(getenv("DBG_STEP")){
+            int pos=ctxlen-1; float *row=falloc(D); rmsnorm(row,x+(int64_t)pos*D,m->final_norm,D,c->eps);
+            float *lo=falloc(c->vocab); matmul_qt(lo,row,&m->lm_head,1);
+            int top[5]={0,0,0,0,0}; float tv[5]={-1e30,-1e30,-1e30,-1e30,-1e30};
+            for(int i=0;i<c->vocab;i++){ for(int k=0;k<5;k++) if(lo[i]>tv[k]){ for(int j=4;j>k;j--){top[j]=top[j-1];tv[j]=tv[j-1];} top[k]=i; tv[k]=lo[i]; break; } }
+            fprintf(stderr,"[DBG-SCORE] pos=%d T=%d ctxlen=%d top5:",pos,T,ctxlen);
+            for(int k=0;k<5;k++) fprintf(stderr," %d=%.3f",top[k],tv[k]);
+            fprintf(stderr,"\n"); free(row); free(lo);
+        }
         double lp=0; int greedy=1;
         for(int pos=ctxlen-1; pos<T-1; pos++){
             rmsnorm(row, x+(int64_t)pos*D, m->final_norm, D, c->eps);
@@ -4406,6 +4535,28 @@ static void run_text(Model *m, const char *snap, const char *prompt, int ngen){
     int cap=(int)strlen(prompt)+16; int *pids=malloc(cap*sizeof(int));
     int np=tok_encode(&T,prompt,(int)strlen(prompt),pids,cap);
     if(np<1){ fprintf(stderr,"prompt is empty after tokenization\n"); return; }
+    /* prefisso GLM (#108): come SCORE, antepone [gMASK]<sop> se lo snapshot e' glm*
+     * e il prompt non e' gia' prefissato. DISABLE con SCORE_PREFIX=0. */
+    int pfx[2]={-1,-1}, pfx_on=0;
+    if(!getenv("SCORE_PREFIX")||atoi(getenv("SCORE_PREFIX"))){
+        char *ar=NULL; jval *r=cfg_root(snap,&ar);
+        jval *mt=json_get(r,"model_type");
+        if(mt_is_glm(mt?mt->str:NULL)){
+            pfx[0]=tok_id_of(&T,"[gMASK]"); pfx[1]=tok_id_of(&T,"<sop>");
+            if(pfx[0]>=0&&pfx[1]>=0) pfx_on=1;
+        }
+        free(ar);
+    }
+    if(pfx_on){
+        if(!(np>=2 && pids[0]==pfx[0] && pids[1]==pfx[1])){
+            int ncap=cap+2; int *pp=realloc(pids,(size_t)ncap*sizeof(int));
+            if(!pp){ fprintf(stderr,"OOM prefix\n"); return; }
+            pids=pp; memmove(pids+2,pids,(size_t)np*sizeof(int));
+            pids[0]=pfx[0]; pids[1]=pfx[1]; np+=2;
+            fprintf(stderr,"[run_text] GLM: prepended [gMASK]<sop> (ids %d,%d); disable with SCORE_PREFIX=0\n",pfx[0],pfx[1]);
+        }
+    }
+    { fprintf(stderr,"[DBG-PIDS]"); for(int i=0;i<np;i++) fprintf(stderr," %d",pids[i]); fprintf(stderr,"\n"); }
     printf("prompt: %d tokens | generating up to %d (EOS stop=%d) | n-gram draft=%d\n", np, ngen, eos, g_draft);
     fputs(prompt,stdout); fflush(stdout);
     kv_alloc(m, np+ngen+g_draft+2);
@@ -5539,6 +5690,20 @@ static void pin_load(Model *m, const char *statspath, double gb){
             m->gpu_expert_count,npin,m->gpu_expert_bytes/1e9,g_cuda_expert_gb);
         for(int i=0;i<g_cuda_ndev;i++) fprintf(stderr,"[CUDA]   device %d: %d experts, %.2f GB\n",
             g_cuda_devices[i],placed_n[i],placed_b[i]/1e9);
+        /* On a split-pool GPU (dedicated VRAM separate from system RAM, e.g.
+         * Strix Halo's fixed VRAM carve) the uploaded expert weights live in
+         * VRAM, NOT system RAM — and with g_cuda_release_host their host backing
+         * is freed. Counting them against the system-RAM cap (as the CUDA
+         * unified-memory path does) starves the RAM expert cache. Subtract the
+         * VRAM-resident bytes so the RAM budget reflects only RAM-resident
+         * experts. Harmless on true unified memory too. */
+        if(g_cuda_release_host && m->gpu_expert_bytes>0)
+            m->resident_bytes-=(int64_t)m->gpu_expert_bytes;
+        else if(m->gpu_expert_bytes>0) {
+            /* No host release: VRAM experts keep RAM backing too. Counting them
+             * twice (VRAM + RAM) over-states residency but is the safe/conservative
+             * choice — keep the cap honest so we don't OOM. No subtraction. */
+        }
     }
 #endif
     if(gpu_prefix>0&&gpu_prefix<npin){
@@ -5633,7 +5798,13 @@ static void cap_for_ram(Model *m, double ram_gb, int ebits, int max_ctx){
      * on a 32 GB machine, causing memory pressure that DROPPED the hit rate (73%->57%)
      * and slowed decode (1.03->0.83 tok/s). The reserve is a legitimate safety margin
      * for OS + CUDA + file metadata, not just buffered pread throughput. Keep it. */
-    double pc_b  = 2.5e9;
+    /* PC_GB env lets the user trade page-cache reserve for expert LRU residency
+     * (issue #exp): at small RAM_GB the default 2.5 GB reserve forces cap=1, so
+     * every token reloads all experts. Lowering it (the model file is only ~2.7 GB
+     * and stays in the OS cache) raises the expert cap and cuts disk wait. The
+     * 2.5 GB floor remains the default — this only loosens it when the user asks. */
+    double pc_b  = getenv("PC_GB")? (atof(getenv("PC_GB"))*1e9) : 2.5e9;
+    if(pc_b<0.5e9) pc_b=0.5e9;
     double slack = 1.2e9 + pc_b + ws_b + kv_b + kvb_b;
     double avail = ram_gb*1e9 - (double)m->resident_bytes - slack;
     int capmax = (avail>0 && nsp>0) ? (int)(avail/((double)nsp*eb)) : 0;
@@ -5818,6 +5989,7 @@ int main(int argc, char **argv){
     g_mlock  = getenv("MLOCK")?atoi(getenv("MLOCK")):-1;   /* -1 auto (ON macOS), 0 off, 1 force / auto (ON macOS), 0 off, 1 force */
     g_spec = getenv("SPEC")?atoi(getenv("SPEC")):1;
     g_draft = getenv("DRAFT")?atoi(getenv("DRAFT")):-1;
+    g_mtp_auto = getenv("MTP_AUTO")?atoi(getenv("MTP_AUTO")):1;
     g_no_fused_pair = getenv("COLI_NO_FUSED_PAIR")?atoi(getenv("COLI_NO_FUSED_PAIR")):0;   /* -1 = auto: 3 se MTP, 0 senza */
     g_looka = getenv("LOOKA")?atoi(getenv("LOOKA")):0;    /* 1 = misura predicibilita' routing */
     g_pilot = getenv("PILOT")?atoi(getenv("PILOT")):0;    /* 1 = prefetch pilotato dal router */

@@ -44,6 +44,10 @@ static void test_submit_header(void)
     assert(coli_submit_parse("SUBMIT 1 0 16777216 3 1 1", &sub));
     assert(!coli_submit_parse("SUBMIT 1 0 16777217 3 1 1", &sub));
     assert(!coli_submit_parse("SUBMIT 1 0 2 3 1 1 trailing", &sub));
+    /* A negative id must not wrap to ULLONG_MAX and pass the id > 0 check. */
+    assert(!coli_submit_parse("SUBMIT -1 0 2 3 1 1", &sub));
+    assert(!coli_submit_parse("SUBMIT-1 0 2 3 1 1", &sub));
+    assert(coli_submit_parse("SUBMIT +1 0 2 3 1 1", &sub));
 }
 
 int main(void)

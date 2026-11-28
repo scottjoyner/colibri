@@ -1,3 +1,12 @@
+/* Feature-test macro: glibc nasconde mlock()/mmap()/posix_fadvise() ai build
+ * -std=cNN rigorosi se _GNU_SOURCE non e' definito PRIMA di qualsiasi header
+ * di sistema. I .c che includono header libc prima di questo file devono
+ * definirlo a loro volta (vedi tests/test_st.c); qui resta per i TU che
+ * includono st.h per primi. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
+
 /* Indicizzazione e lettura on-demand di tensori da piu' file safetensors.
  * Equivale a Shards in engine.py, ma:
  *   - legge con pread (niente mmap) + posix_fadvise(DONTNEED) -> le pagine NON
@@ -6,7 +15,6 @@
  *   - converte sempre in float32 in uscita (BF16/F16/F32 supportati). */
 #ifndef ST_H
 #define ST_H
-#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +23,16 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
+/* COLI_FILECACHE usa mmap + mlock: dichiarazioni in <sys/mman.h>. Su POSIX
+ * (Linux/macOS/BSD) sono disponibili; MinGW/Windows non ha mmap (compat.h
+ * emulate solo mlock via VirtualLock), quindi il path di pinning viene
+ * compilato fuori e resta la lettura buffered via pread. */
+#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) || \
+    defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__) || \
+    defined(__CYGWIN__)
+#include <sys/mman.h>
+#define ST_HAVE_MMAP_MLOCK 1
+#endif
 #include "json.h"
 #include "compat.h"
 
@@ -38,10 +56,12 @@ typedef struct {
     int        fds[512];
     int        dfds[512];  /* gemelli O_DIRECT (aperti pigramente): -2 = non ancora provato */
     char      *paths[512];
+    void      *map[512];    /* COLI_FILECACHE: mmap base per shard (locked in RAM) */
+    int64_t    maplen[512];
     int        nfd;
     int       *hidx;      /* hash map nome->indice (open addressing): con ~120k tensori
-                           * (GLM: 256 expert x 78 layer x 3 x 2) la scansione lineare
-                           * costava decine di secondi/token (misurato sul primo run reale) */
+                            * (GLM: 256 expert x 78 layer x 3 x 2) la scansione lineare
+                            * costava decine di secondi/token (misurato sul primo run reale) */
     int        hcap;
 } shards;
 #define ST_MAX_SHARDS 512
@@ -185,6 +205,47 @@ static void st_init(shards *S, const char *snap_dir) {
         while (S->hidx[h] >= 0) h = (h + 1) & (S->hcap - 1);
         S->hidx[h] = i;
     }
+#ifdef ST_HAVE_MMAP_MLOCK
+    /* COLI_FILECACHE: mmap + mlock every shard file ONCE at load so expert_load
+     * reads from locked RAM instead of faulting/streaming from NVMe on every
+     * miss. The model is only ~2.7 GB; pinning it fits comfortably at the
+     * RAM budgets we target and removes the cold-read tax that otherwise
+     * dominates decode (see glm52-xwing-expert-io note). */
+    if (getenv("COLI_FILECACHE")) {
+        /* Pin as many shards as the mlock budget (ulimit -l) allows. Largest
+         * first, so a few big shards claim the budget before it fragments on
+         * small ones — and we stop the moment mlock starts failing (budget
+         * exhausted) instead of burning it on tiny shards. Without mlock the
+         * mmap is just page cache and gets evicted under pressure exactly
+         * like a pread, so on failure we munmap and fall back to buffered
+         * pread (the correct, fast path). COLI_FILECACHE only helps when
+         * the pages can actually be pinned (ulimit -l unlimited / root). */
+        int *ord = malloc((size_t)S->nfd * sizeof(int));
+        for (int i = 0; i < S->nfd; i++) ord[i] = i;
+        for (int a = 0; a < S->nfd; a++)
+            for (int b = a+1; b < S->nfd; b++) {
+                struct stat sa, sb;
+                if (fstat(S->fds[ord[a]], &sa) || fstat(S->fds[ord[b]], &sb)) continue;
+                if (sa.st_size < sb.st_size) { int t = ord[a]; ord[a] = ord[b]; ord[b] = t; }
+            }
+        int npin = 0;
+        for (int ii = 0; ii < S->nfd; ii++) {
+            int fi = ord[ii]; int fd = S->fds[fi];
+            struct stat sst; if (fstat(fd, &sst) != 0) continue;
+            void *m = mmap(NULL, (size_t)sst.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+            if (m == MAP_FAILED) { perror("mmap shard"); continue; }
+            if (mlock(m, (size_t)sst.st_size)) { munmap(m, (size_t)sst.st_size); break; }
+            volatile unsigned char acc = 0;
+            for (int64_t p = 0; p < (int64_t)sst.st_size; p += 4096) acc += ((unsigned char*)m)[p];
+            (void)acc;
+            S->map[fd] = m; S->maplen[fd] = (int64_t)sst.st_size;
+            npin++;
+        }
+        free(ord);
+        if (npin) fprintf(stderr, "[FILECACHE] pinned %d/%d shard(s) into RAM\n", npin, S->nfd);
+        else fprintf(stderr, "[FILECACHE] 0/%d shards pinned (mlock denied: run with ulimit -l unlimited) — using buffered pread\n", S->nfd);
+    }
+#endif /* ST_HAVE_MMAP_MLOCK — no POSIX mmap/mlock: buffered pread is the only path */
 }
 
 static st_tensor *st_find(shards *S, const char *name) {
