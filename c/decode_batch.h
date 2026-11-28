@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 #include <math.h>
 
 /* `base` belongs to one sequence's KV state.  Keeping this arithmetic in a
@@ -23,8 +24,22 @@ typedef struct {
 static inline int coli_submit_parse(const char *line, ColiSubmit *s)
 {
     char tail;
-    if (!line || !s ||
-        sscanf(line, "SUBMIT %llu %d %llu %d %f %f %c", &s->id, &s->slot,
+    if (!line || !s)
+        return 0;
+    /* %llu silently wraps a negative token ("-1" -> ULLONG_MAX). Request ids
+     * must be positive decimal numbers: reject the sign before scanning so a
+     * malformed frame cannot echo back an enormous id in DATA/DONE replies. */
+    const char *p = line;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (strncmp(p, "SUBMIT", 6))
+        return 0;
+    p += 6;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (*p == '-')
+        return 0;
+    if (sscanf(line, "SUBMIT %llu %d %llu %d %f %f %c", &s->id, &s->slot,
                &s->bytes, &s->max_tokens, &s->temperature, &s->top_p,
                &tail) != 6)
         return 0;
