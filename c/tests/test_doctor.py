@@ -5,8 +5,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from doctor import exit_code, format_doctor, run_doctor
+import doctor
+from doctor import cuda_linkage, exit_code, format_doctor, run_doctor
 from resource_plan import GB
 
 
@@ -144,6 +146,33 @@ class DoctorTest(unittest.TestCase):
             "CUDA runtime library is missing",
         )
         self.assertEqual(report["status"], "error")
+
+    def test_vulkan_linked_engine_is_gpu_capable(self):
+        # A Vulkan build links libvulkan (not libcudart) but exposes the same
+        # coli_cuda_* ABI. coli.cuda_binary() accepts it, so doctor must too —
+        # otherwise a working GPU engine is misreported as CPU-only.
+        gpu = {"index": 0, "name": "fixture", "total_bytes": 12 * GB,
+               "free_bytes": 10 * GB}
+        ldd = ("\tlinux-vdso.so.1 (0x00007ffd)\n"
+               "\tlibvulkan.so.1 => /usr/lib/libvulkan.so.1 (0x00007f00)\n"
+               "\tlibc.so.6 => /usr/lib/libc.so.6 (0x00007f01)\n")
+        with mock.patch.object(doctor.subprocess, "run",
+                               return_value=mock.Mock(stdout=ldd, returncode=0)):
+            linkage = cuda_linkage(self.engine)
+            self.assertEqual(linkage, {"linked": True, "missing": False})
+            report = self.report(gpu_indices=[0], gpus=[gpu], linkage=None)
+
+        check = self.checks_by_id(report)["accelerator.cuda"]
+        self.assertEqual(check["status"], "pass")
+        self.assertEqual(check["details"]["devices"], [0])
+        self.assertEqual(exit_code(report), 0)
+
+    def test_missing_vulkan_runtime_is_detected(self):
+        ldd = "\tlibvulkan.so.1 => not found\n"
+        with mock.patch.object(doctor.subprocess, "run",
+                               return_value=mock.Mock(stdout=ldd, returncode=0)):
+            self.assertEqual(cuda_linkage(self.engine),
+                             {"linked": False, "missing": True})
 
     def test_text_format_contains_checks_plan_and_result(self):
         output = format_doctor(self.report())

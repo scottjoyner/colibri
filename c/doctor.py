@@ -17,8 +17,15 @@ def _check(identifier, status, summary, **details):
     return item
 
 
+# Vulkan builds link libvulkan instead of libcudart but expose the same
+# coli_cuda_* ABI, so `coli.cuda_binary()` treats both as GPU-capable. Doctor
+# must agree: otherwise a working Vulkan engine is reported as "CPU-only"
+# whenever an NVIDIA GPU is present.
+GPU_RUNTIME_LIBS = ("libcudart", "libvulkan")
+
+
 def cuda_linkage(engine_path):
-    """Return CUDA linkage state without loading the executable or CUDA runtime."""
+    """Return GPU runtime linkage state without loading the engine or a GPU context."""
     if not Path(engine_path).is_file() or os.name != "posix":
         return {"linked": False, "missing": False}
     try:
@@ -26,7 +33,8 @@ def cuda_linkage(engine_path):
                                 timeout=3, check=False)
     except (OSError, subprocess.SubprocessError):
         return {"linked": False, "missing": False}
-    lines = [line for line in result.stdout.splitlines() if "libcudart" in line]
+    lines = [line for line in result.stdout.splitlines()
+             if any(lib in line for lib in GPU_RUNTIME_LIBS)]
     return {"linked": any("not found" not in line for line in lines),
             "missing": any("not found" in line for line in lines)}
 
