@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from resource_plan import (
     GB,
@@ -191,6 +192,37 @@ class ResourcePlanTest(unittest.TestCase):
         (self.model / "model.safetensors").write_bytes(struct.pack("<Q", len(raw)) + raw)
         with self.assertRaisesRegex(ValueError, "invalid tensor offsets"):
             analyze_model(self.model)
+
+    def test_tiers_partition_expert_bytes_without_double_counting(self):
+        # Injected placement data: a 6 GB expert set larger than the RAM cache
+        # of an 8 GB budget, so all three tiers are exercised without loading a
+        # model or touching a GPU. The tier bytes must partition the expert set:
+        # VRAM-resident experts must not also consume the RAM warm budget.
+        info = dict(analyze_model(self.model), dense_bytes=300,
+                    expert_bytes=6 * GB, typical_expert_bytes=60,
+                    per_cap_bytes=60, model_bytes=6 * GB + 300)
+        gpu = {"index": 0, "name": "fake", "total_bytes": 12 * GB,
+               "free_bytes": 2 * GB + 100 * 60}  # 2 GB reserve + 100 hot experts
+        with mock.patch("resource_plan.analyze_model", return_value=info):
+            cpu_plan = build_plan(self.model, ram_gb=8, available_memory=16 * GB,
+                                  available_disk=1, gpus=[])
+            gpu_plan = build_plan(self.model, ram_gb=8, available_memory=16 * GB,
+                                  available_disk=1, gpus=[gpu])
+
+        for plan in (cpu_plan, gpu_plan):
+            tiers = plan["tiers"]
+            hot = tiers["vram"]["hot_expert_bytes"]
+            warm = tiers["ram"]["warm_expert_bytes"]
+            cold = tiers["disk"]["cold_expert_bytes"]
+            self.assertEqual(hot + warm + cold, info["expert_bytes"])
+            self.assertEqual(cold, info["expert_bytes"] - hot - warm)
+
+        self.assertEqual(cpu_plan["tiers"]["vram"]["hot_expert_bytes"], 0)
+        self.assertEqual(gpu_plan["tiers"]["vram"]["expert_capacity"], 100)
+        self.assertEqual(gpu_plan["tiers"]["ram"]["warm_expert_bytes"],
+                         cpu_plan["tiers"]["ram"]["warm_expert_bytes"])
+        self.assertEqual(cpu_plan["tiers"]["disk"]["cold_expert_bytes"] -
+                         gpu_plan["tiers"]["disk"]["cold_expert_bytes"], 6000)
 
 
 if __name__ == "__main__":
