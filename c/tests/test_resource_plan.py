@@ -162,6 +162,36 @@ class ResourcePlanTest(unittest.TestCase):
         self.assertIn("quality-preserving yes", format_plan(plan))
         self.assertIn("expected_bottleneck", plan)
 
+    def test_analyze_model_fails_closed_on_missing_config(self):
+        (self.model / "config.json").unlink()
+        with self.assertRaisesRegex(ValueError, "missing config.json"):
+            analyze_model(self.model)
+
+    def test_analyze_model_fails_closed_without_shards(self):
+        for shard in self.model.glob("*.safetensors"):
+            shard.unlink()
+        with self.assertRaisesRegex(ValueError, "no safetensors shards"):
+            analyze_model(self.model)
+
+    def test_analyze_model_rejects_truncated_header(self):
+        (self.model / "model.safetensors").write_bytes(b"\x01\x02\x03")
+        with self.assertRaisesRegex(ValueError, "short safetensors header"):
+            analyze_model(self.model)
+
+    def test_analyze_model_rejects_out_of_range_header_length(self):
+        raw = json.dumps({"not_a_tensor": True}).encode()
+        (self.model / "model.safetensors").write_bytes(
+            struct.pack("<Q", len(raw) + 1000) + raw)
+        with self.assertRaisesRegex(ValueError, "invalid safetensors header length"):
+            analyze_model(self.model)
+
+    def test_analyze_model_rejects_out_of_range_tensor_offsets(self):
+        raw = json.dumps({"tensor": {"dtype": "U8", "shape": [16],
+                                     "data_offsets": [0, 999999]}}).encode()
+        (self.model / "model.safetensors").write_bytes(struct.pack("<Q", len(raw)) + raw)
+        with self.assertRaisesRegex(ValueError, "invalid tensor offsets"):
+            analyze_model(self.model)
+
 
 if __name__ == "__main__":
     unittest.main()
